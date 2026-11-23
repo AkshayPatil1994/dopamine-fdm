@@ -845,6 +845,19 @@ if(Python3_Interpreter_FOUND)
                 --case-dir ${CMAKE_CURRENT_SOURCE_DIR}/tests/regression/vof_ibm_still --exe $<TARGET_FILE:dopamine>
                 --mpirun ${TEST_MPIRUN} --np-a 1 --np-b 4 --p-grid 2,2 --max-dvol 1e-12
                 --rowmax 16:1e-8 --rowmax 17:1e-8 --same-cols 4,5,6,7)
+    # Waterline on an IBM solid (cylinder cap, 10-degree beach, with and without surface tension): still water must keep a round-off gas
+    # velocity (max|V| was 1e-2 while the solid cells took a mean over rows), and the cap case is the same on 1 and 2x2 ranks
+    add_test(NAME vof_ibm_cap_still_np1_vs_np4_2x2
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/regression/vof_check.py
+                --case-dir ${CMAKE_CURRENT_SOURCE_DIR}/tests/regression/vof_ibm_cap_still --exe $<TARGET_FILE:dopamine>
+                --mpirun ${TEST_MPIRUN} --np-a 1 --np-b 4 --p-grid 2,2 --max-dvol 1e-12
+                --rowmax 16:1e-10 --rowmax 17:1e-10 --same-cols 4,5,6,7)
+    foreach(_vc vof_ibm_beach_still vof_ibm_beach_sigma)
+        add_test(NAME ${_vc}_np1
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/regression/vof_check.py
+                    --case-dir ${CMAKE_CURRENT_SOURCE_DIR}/tests/regression/${_vc} --exe $<TARGET_FILE:dopamine>
+                    --mpirun ${TEST_MPIRUN} --max-dvol 1e-12 --rowmax 16:1e-10 --rowmax 17:1e-10)
+    endforeach()
     add_test(NAME vof_ibm_slosh_np1_vs_np4_2x2
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/regression/vof_check.py
                 --case-dir ${CMAKE_CURRENT_SOURCE_DIR}/tests/regression/vof_ibm_slosh --exe $<TARGET_FILE:dopamine>

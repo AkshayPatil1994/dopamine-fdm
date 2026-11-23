@@ -11,7 +11,7 @@ Module vof_state
   Use global
   Use mpi
   Use decomp, Only : x_periodic_partner, z_periodic_partner
-  Use halo_pad, Only : pad_field_dev
+  Use halo_pad, Only : pad_field_dev, pad_field_dev_y
   Use boundary_conditions, Only : update_ghost_interior_planes_x, update_ghost_interior_planes, apply_periodic_bc_x, &
                                   apply_periodic_bc_z
   Use scalar_transport, Only : finish_scalar_halos
@@ -36,6 +36,8 @@ Module vof_state
 
   Integer(Int32), Parameter :: VOF_MIN_SLAB = 3   ! planes of padding the VOF stencils need from the neighbouring rank
   Integer(Int32) :: vof_unit = 0, gauge_unit = 0
+  Integer(Int32), Allocatable :: fill_np(:)   ! converging fill passes of each row (static solid mask)
+  Integer(Int32) :: fb(6) = -1   ! bounding box of the IBM solid cells on this rank (i,j,k lo/hi)
   ! newunit numbers are negative, so they cannot flag 'not opened'
   Logical :: vof_unit_open = .False., gauge_unit_open = .False.
   ! still-water row densities of the initial state (hydrostatic reference)
@@ -325,7 +327,7 @@ Contains
     Real(Int64),    Intent(InOut) :: Cp(0:n1+1,0:n2+1,0:n3+1)
 
     Logical :: is_first, is_last
-    Integer(Int32) :: partner
+    Integer(Int32) :: partner, nchg, nchg_g, ierr, i, j, k, jl, jh, jb(2), jbg(2), reach, n, npass
 
     !$acc kernels present(Cp,Cw)
     Cw = Cp(1:n1,1:n2,1:n3)
@@ -375,56 +377,146 @@ Contains
     End If
     !$acc end kernels
     If ( vp_masked ) Then
-       Call fill_solid_fraction(Cp, n1, n2, n3)
-       ! wall ghost rows from the filled rows, and the x/z pad layers (second ghost layer) from the
-       ! neighbours' filled cells
-       !$acc kernels present(Cp,Cw)
-       Cw = Cp(1:n1,1:n2,1:n3)
-       Cw(:,1,:)  = Cw(:,2,:)
-       Cw(:,n2,:) = Cw(:,n2-1,:)
+       ! solid cells start unfilled (-1); every pass copies the same-row values one cell deeper into the body and
+       ! the pad is refreshed between passes, so the result does not depend on the rank layout
+       !$acc kernels present(Cp,Cw,vp_act)
+       Cw = Merge(Cp(1:n1,1:n2,1:n3), -1d0, vp_act(1:n1,1:n2,1:n3) > 0.5d0)
        !$acc end kernels
-       Call pad_field_dev(Cw, Pw, n1, n2, n3, .False., .False., 1)
-       !$acc kernels present(Cp,Pw)
-       Cp(0:n1+1,1:n2,0:n3+1) = Pw
-       Cp(:,0,:)    = Cp(:,3,:)
-       Cp(:,n2+1,:) = Cp(:,n2-2,:)
-       !$acc end kernels
+       ! the passes only run on the rows the interface cells read: rows are filled independently, so this is exact there
+       reach = Merge(5, 2, vof_sigma > 0d0)
+       jl = n2+1;  jh = 1-n2
+       !$acc parallel loop collapse(3) reduction(min:jl) reduction(max:jh) present(Cw)
+       Do k = 1, n3
+          Do j = 2, n2-1
+             Do i = 1, n1
+                If ( Cw(i,j,k) <= vof_eps .Or. Cw(i,j,k) >= 1d0 - vof_eps ) Cycle
+                jl = Min(jl, j);  jh = Max(jh, j)
+             End Do
+          End Do
+       End Do
+       jb = (/ jl, -jh /)
+       Call MPI_Allreduce(jb, jbg, 2, MPI_INTEGER, MPI_MIN, MPI_COMM_WORLD, ierr)
+       jbg(2) = -jbg(2)
+       Call refresh_filled_pad(Cp, n1, n2, n3)
+       If ( .Not. Allocated(fill_np) ) Then
+          ! the solid mask is static and the in-row propagation depends on it alone, so the passes each row needs are
+          ! found once, over all rows, and the converging loop (a collective per pass) never runs again
+          Allocate( fill_np(n2) )
+          fill_np = 0
+          !$acc enter data copyin(fill_np)
+          npass = 0
+          Do
+             npass = npass + 1
+             Call fill_solid_fraction(Cp, n1, n2, n3, 2, n2-1, .False., nchg, npass)
+             Call MPI_Allreduce(nchg, nchg_g, 1, MPI_INTEGER, MPI_SUM, MPI_COMM_WORLD, ierr)
+             Call refresh_filled_pad(Cp, n1, n2, n3)
+             If ( nchg_g == 0 ) Exit
+          End Do
+          !$acc update host(fill_np)
+          Call MPI_Allreduce(MPI_IN_PLACE, fill_np, n2, MPI_INTEGER, MPI_MAX, MPI_COMM_WORLD, ierr)
+       Else
+          npass = 0
+          Do j = Max(jbg(1)-reach, 2), Min(jbg(2)+reach, n2-1)
+             npass = Max(npass, fill_np(j))
+          End Do
+          Do n = 1, npass
+             Call fill_solid_fraction(Cp, n1, n2, n3, jbg(1)-reach, jbg(2)+reach, .False., nchg, 0)
+             Call refresh_filled_pad(Cp, n1, n2, n3)
+          End Do
+       End If
+       Call fill_solid_fraction(Cp, n1, n2, n3, 2, n2-1, .True., nchg, 0)
+       Call refresh_filled_pad(Cp, n1, n2, n3)
     End If
 
   End Subroutine vof_fill_pad
 
 
-  !> Liquid fraction of the IBM solid cells: mean of the active cells among the 26 neighbours (zero-gradient
-  !  continuation into the body), read by reconstruction, face densities and curvature; transport never
-  !  changes it. Only active cells contribute, so it is rank-layout independent.
-  Subroutine fill_solid_fraction(Cp, n1, n2, n3)
+  !> Cp from the filled Cw: wall ghost rows from the rows next to them, x/z pad layers (second ghost layer) from the
+  !  neighbours' cells
+  Subroutine refresh_filled_pad(Cp, n1, n2, n3)
 
     Integer(Int32), Intent(In)    :: n1, n2, n3
     Real(Int64),    Intent(InOut) :: Cp(0:n1+1,0:n2+1,0:n3+1)
 
-    Integer(Int32) :: i, j, k, ii, jj, kk, cnt
-    Real(Int64) :: acc
+    !$acc kernels present(Cw)
+    Cw(:,1,:)  = Cw(:,2,:)
+    Cw(:,n2,:) = Cw(:,n2-1,:)
+    !$acc end kernels
+    Call pad_field_dev_y(Cw, Cp, n1, n2, n3, .False., .False., 1, 1)
+    !$acc kernels present(Cp)
+    Cp(:,0,:)    = Cp(:,3,:)
+    Cp(:,n2+1,:) = Cp(:,n2-2,:)
+    !$acc end kernels
 
-    !$acc parallel loop collapse(3) private(acc,cnt) present(Cp,vp_act)
-    Do k = 1, n3
-       Do j = 2, n2-1
-          Do i = 1, n1
-             If ( vp_act(i,j,k) > 0.5d0 ) Cycle
-             acc = 0d0;  cnt = 0
+  End Subroutine refresh_filled_pad
+
+
+  !> One pass of the liquid fraction of the IBM solid cells (zero-gradient continuation into the body, read by
+  !  reconstruction, face densities and curvature; transport never changes it): an unfilled solid cell takes the mean
+  !  of the filled cells of its own row among its in-row neighbours (the 3x3 block in x,z). A mean over rows of a
+  !  waterline cell differs from its row value and tilts the reconstructed normal of the adjacent fluid cells
+  !  (spurious gas flow at the waterline). Jacobi-style, Cp -> Cw (Cw already equals the interior of Cp, which
+  !  refresh_filled_pad copies from it). With last, cells still unfilled (rows without any active cell) take the mean
+  !  of the active cells among all 26 neighbours, else 0.
+  Subroutine fill_solid_fraction(Cp, n1, n2, n3, jlo, jhi, last, nchg, ipass)
+
+    Integer(Int32), Intent(In)    :: n1, n2, n3, jlo, jhi, ipass
+    Real(Int64),    Intent(In)    :: Cp(0:n1+1,0:n2+1,0:n3+1)
+    Logical,        Intent(In)    :: last
+    Integer(Int32), Intent(Out)   :: nchg
+
+    Integer(Int32) :: i, j, k, ii, jj, kk, cnt, cntr, i0, i1, j0, j1, k0, k1
+    Real(Int64) :: acc, accr
+
+    nchg = 0
+    ! the solid mask is static: the passes only visit its bounding box on this rank
+    If ( fb(1) < 0 ) Then
+       i0 = n1+1;  i1 = 0;  j0 = n2+1;  j1 = 0;  k0 = n3+1;  k1 = 0
+       !$acc parallel loop collapse(3) reduction(min:i0,j0,k0) reduction(max:i1,j1,k1) present(vp_act)
+       Do k = 1, n3
+          Do j = 2, n2-1
+             Do i = 1, n1
+                If ( vp_act(i,j,k) > 0.5d0 ) Cycle
+                i0 = Min(i0, i);  i1 = Max(i1, i);  j0 = Min(j0, j);  j1 = Max(j1, j);  k0 = Min(k0, k);  k1 = Max(k1, k)
+             End Do
+          End Do
+       End Do
+       fb = (/ i0, i1, j0, j1, k0, k1 /)
+    End If
+    !$acc parallel loop collapse(3) private(acc,accr,cnt,cntr) reduction(+:nchg) present(Cp,Cw,vp_act,fill_np)
+    Do k = fb(5), fb(6)
+       Do j = Max(fb(3), jlo), Min(fb(4), jhi)
+          Do i = fb(1), fb(2)
+             If ( vp_act(i,j,k) > 0.5d0 .Or. Cp(i,j,k) >= 0d0 ) Cycle
+             accr = 0d0;  cntr = 0
              !$acc loop seq
              Do kk = k-1, k+1
                 !$acc loop seq
-                Do jj = j-1, j+1
-                   !$acc loop seq
-                   Do ii = i-1, i+1
-                      If ( jj < 2 .Or. jj > n2-1 ) Cycle   ! wall ghost rows are copies of the rows next to them
-                      If ( vp_act(ii,jj,kk) > 0.5d0 ) Then
-                         acc = acc + Cp(ii,jj,kk);  cnt = cnt + 1
-                      End If
-                   End Do
+                Do ii = i-1, i+1
+                   If ( Cp(ii,j,kk) >= 0d0 ) Then
+                      accr = accr + Cp(ii,j,kk);  cntr = cntr + 1
+                   End If
                 End Do
              End Do
-             Cp(i,j,k) = Merge(acc/Max(cnt, 1), 0d0, cnt > 0)
+             If ( cntr > 0 ) Then
+                Cw(i,j,k) = accr/cntr;  nchg = nchg + 1
+                If ( ipass > 0 ) fill_np(j) = ipass
+             Else If ( last ) Then
+                acc = 0d0;  cnt = 0
+                !$acc loop seq
+                Do kk = k-1, k+1
+                   !$acc loop seq
+                   Do jj = Max(j-1, 2), Min(j+1, n2-1)   ! wall ghost rows are copies of the rows next to them
+                      !$acc loop seq
+                      Do ii = i-1, i+1
+                         If ( vp_act(ii,jj,kk) > 0.5d0 ) Then
+                            acc = acc + Cp(ii,jj,kk);  cnt = cnt + 1
+                         End If
+                      End Do
+                   End Do
+                End Do
+                Cw(i,j,k) = Merge(acc/Max(cnt, 1), 0d0, cnt > 0)
+             End If
           End Do
        End Do
     End Do
