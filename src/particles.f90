@@ -551,12 +551,17 @@ Contains
     Real(Int64), Intent(In)  :: xp, yp, zp
     Real(Int64), Intent(Out) :: k_sgs, eps_sgs
 
-    Real(Int64) :: nut_local
+    Real(Int64) :: nut_local, Dl
+    Integer(Int32) :: jl, kl
     Real(Int64), Parameter :: C_k = 0.1d0, C_eps = 1.0d0
 
     nut_local = interp3(nu_t, xg, nxg, yg, nyg, zg, nzg, xp, yp, zp)
-    k_sgs   = ( Max(nut_local,0d0) / (C_k*Max(Delta,1d-14)) )**2
-    eps_sgs = C_eps * k_sgs**1.5d0 / Max(Delta,1d-14)
+    ! local filter width (cell volume)^(1/3) of the cell holding the particle: the grid may be stretched
+    jl = Min(Max(Minloc(Abs(yg - yp), 1), 2), nyg-1)
+    kl = Min(Max(Minloc(Abs(zg - zp), 1), 2), nzg-1)
+    Dl = ( dx*(y(jl)-y(jl-1))*(z(kl)-z(kl-1)) )**(1d0/3d0)
+    k_sgs   = ( Max(nut_local,0d0) / (C_k*Max(Dl,1d-14)) )**2
+    eps_sgs = C_eps * k_sgs**1.5d0 / Max(Dl,1d-14)
 
   End Subroutine compute_sgs_stats
 
