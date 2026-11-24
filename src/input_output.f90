@@ -1119,6 +1119,8 @@ Contains
     If ( current_type < 0 .Or. current_type > 3 ) Call abort_input( 'ERROR: &WAVES current_type must be 0..3' )
     If ( current_type > 0 .And. wave_type <= 0 ) &
          Call abort_input( 'ERROR: &WAVES current_type>0 requires wave_type>0 (wave inlet)' )
+    If ( wave_type == 2 .And. current_type > 1 ) &
+         Call abort_input( 'ERROR: &WAVES the stream-function wave (wave_type=2) takes a uniform current only (current_type=1)' )
     If ( current_type == 2 .And. ( current_z0 <= 0d0 .Or. current_z0 >= 0.5d0*vof_level ) ) &
          Call abort_input( 'ERROR: &WAVES current_type=2 needs 0 < current_z0 < vof_level/2' )
     If ( current_type == 3 .And. current_n < 1d0 ) Call abort_input( 'ERROR: &WAVES current_type=3 needs current_n >= 1' )

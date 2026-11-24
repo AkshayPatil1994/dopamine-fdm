@@ -99,6 +99,31 @@ Program verify_waves
   End If
   Deallocate( wv_in_u, wv_in_v, wv_in_m, wv_in_mv )
 
+  ! ---- stream function on a uniform current: Eulerian mean (mode 2) or flux (mode 1) equals the current, surface conditions hold
+  current_type = 1;  current_U = 0.3d0;  wave_height = 0.1d0;  wave_period = 2d0
+  Do j = 2, 1, -1
+     wave_current_mode = j
+     Call wave_init
+     res_k = 0d0;  bmin = 1d300;  bmax = -1d300
+     Do i = 0, 40
+        x = 2d0*pi/sf_k*i/40d0
+        eta = wave_eta(x, 0d0)
+        etax = (wave_eta(x + 1d-6, 0d0) - wave_eta(x - 1d-6, 0d0))/2d-6
+        Call wave_vel(x, d + eta, 0d0, u, v)
+        res_k = Max(res_k, Abs((u - sf_c)*etax - v)/sf_c)
+        bern = 0.5d0*((u - sf_c)**2 + v**2) + g*(d + eta)
+        bmin = Min(bmin, bern);  bmax = Max(bmax, bern)
+     End Do
+     q = Merge(sf_c + sf_b(0), (sf_q + sf_c*d)/d, j == 2)
+     Write(*,'(A,I2,3ES12.3)') 'stream function with current: mode, kinematic, Bernoulli spread, mean - U =', j, res_k, &
+          bmax - bmin, q - current_U
+     If ( res_k > 1d-6 .Or. bmax - bmin > 1d-6 .Or. Abs(q - current_U) > 1d-9 ) Then
+        Write(*,*) 'FAIL stream function with current';  nfail = nfail + 1
+     End If
+     Deallocate( wv_in_u, wv_in_v, wv_in_m, wv_in_mv )
+  End Do
+  current_type = 0;  current_U = 0d0;  wave_current_mode = 1
+
   ! ---- elevation series (wave_type 4): two tones at t0 /= 0 recovered by the FFT decomposition
   myid = 0;  Ly_i = 1d0
   w1 = 2d0*pi*0.8d0;  w2 = 2d0*pi*1.3d0;  k1 = wave_number(w1, d, g);  k2 = wave_number(w2, d, g)

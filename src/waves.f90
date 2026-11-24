@@ -520,9 +520,9 @@ Contains
     res(2*n+4) = sm(0) - sm(n) - h
     res(2*n+5) = k*c - 2d0*pi_/wave_period
     If ( wave_current_mode == 2 ) Then
-       res(2*n+6) = b0 + c
+       res(2*n+6) = b0 + c - wv_ubar
     Else
-       res(2*n+6) = psis + c*wv_d
+       res(2*n+6) = psis + (c - wv_ubar)*wv_d
     End If
 
   End Subroutine sf_residual
@@ -544,11 +544,11 @@ Contains
     nu = 2*n + 6
     Allocate( z(nu), res(nu), res2(nu), jac(nu,nu), dz(nu), piv(nu) )
     om = 2d0*pi_/wave_period
-    k0 = wave_number(om, wv_d, wv_g)
+    k0 = wave_number(om, wv_d, wv_g, wv_ubar)
     nh = 8
     a = 0.5d0*wave_height/nh
     ! linear-wave start for the smallest height
-    z(1) = k0;  z(2) = om/k0;  z(3) = -z(2);  z(4) = -z(2)*wv_d;  z(5) = 0.5d0*z(2)**2 + wv_g*wv_d
+    z(1) = k0;  z(2) = om/k0;  z(3) = wv_ubar - z(2);  z(4) = z(3)*wv_d;  z(5) = 0.5d0*z(3)**2 + wv_g*wv_d
     z(6:5+n) = 0d0
     z(6) = a*om/(k0*Tanh(k0*wv_d))
     Do m = 0, n
@@ -673,12 +673,14 @@ Contains
     Real(Int64), Intent(Out) :: eta, uc(nyg), vf(ny)
     Integer(Int32), Parameter :: nq = 80
     Integer(Int32) :: j, m
-    Real(Int64) :: q, ys, u, v, hs, dys, ua, cf
+    Real(Int64) :: q, ys, u, v, hs, dys, ua, cf, uf0
     Integer(Int32) :: jj
     Real(Int64) :: eraw, cj(SF_MAX_N), sj(SF_MAX_N), th
 
     eta = wave_eta(x, t)
     hs = wv_d + eta
+    ! the stream-function wave carries the uniform current itself; only the wave part of its flux returns through the air
+    uf0 = Merge(wave_ramp(t)*wv_ubar, 0d0, wave_type == 2)
     ! stream function: the harmonics in x do not depend on the height, evaluate them once per station
     If ( wave_type == 2 ) Then
        eraw = wave_eta_raw(x, t)
@@ -693,7 +695,7 @@ Contains
     Do m = 0, nq
        ys = m*dys
        Call vel_at(ys)
-       q = q + Merge(0.5d0, 1d0, m == 0 .Or. m == nq)*u*dys
+       q = q + Merge(0.5d0, 1d0, m == 0 .Or. m == nq)*(u - uf0)*dys
     End Do
     ua = -q/Max(Ly_i - hs, 1d-12)
     ! cell-averaged inlet velocity: the water part of each cell moves with the wave, the air part with the
@@ -703,7 +705,7 @@ Contains
        jj = Min(Max(j, 2), nyg-1)
        cf = Min(1d0, Max(0d0, (hs - y(jj-1))/(y(jj) - y(jj-1))))
        Call vel_at(Max(Min(yg(jj), hs), 0d0))
-       uc(j) = cf*( u + current_vel(yg(jj), t) ) + (1d0 - cf)*ua
+       uc(j) = cf*( u + Merge(0d0, current_vel(yg(jj), t), wave_type == 2) ) + (1d0 - cf)*ua
     End Do
     Do j = 1, ny
        If ( y(j) <= hs ) Then

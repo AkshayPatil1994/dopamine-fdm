@@ -353,7 +353,7 @@ Numerical wave flume: Dirichlet wave inlet plus relaxation zones. Needs `vof_flo
 | `wave_type` | `0` | `0` off; `1` linear; `2` Rienecker–Fenton stream function; `3` JONSWAP; `4` elevation time series (`wave_series_file`). |
 | `wave_height, wave_period, wave_phase` | `0`, `1`, `0` | Types 1–2. A warning is printed if `wave_height` (or `wave_Hs`) is set with `wave_type=0`. |
 | `wave_sf_n` | `16` | Fourier order (type 2). |
-| `wave_current_mode` | `1` | `1` zero mean volume flux (closed flume); `2` zero mean Eulerian velocity. |
+| `wave_current_mode` | `1` | `1` zero mean volume flux (closed flume); `2` zero mean Eulerian velocity. With a current (`current_type=1`, stream function) the mean flux is `current_U·d` (mode 1) or the mean Eulerian velocity is `current_U` (mode 2). |
 | `wave_Hs, wave_Tp, wave_gamma` | `0`, `1`, `3.3` | JONSWAP significant height, peak period, peak enhancement. |
 | `wave_nfreq, wave_seed` | `200`, `12345` | JONSWAP components and phase seed. |
 | `wave_series_file` | `''` | Type 4: text file, columns `t eta` (`#` and blank lines skipped, `t` strictly increasing): the surface elevation at the inlet at simulation time `t`. The mean is removed; components use finite-depth dispersion in `vof_level`. |
@@ -362,7 +362,7 @@ Numerical wave flume: Dirichlet wave inlet plus relaxation zones. Needs `vof_flo
 | `wave_gen_len, wave_abs_len` | `0` | Generation (inlet) and absorption (outlet) zone lengths [m]. |
 | `wave_relax_rate` | `20` | Relaxation rate [1/s] at full strength. |
 | `wave_ramp_time` | `0` | Start-up ramp [s]. |
-| `current_type` | `0` | Mean throughflow added in the water (and as absorption target): `0` none, `1` uniform, `2` log law, `3` power law. Needs `wave_type>0`; ramped with `wave_ramp_time`. |
+| `current_type` | `0` | Mean throughflow added in the water (and as absorption target): `0` none, `1` uniform, `2` log law, `3` power law. Needs `wave_type>0`; ramped with `wave_ramp_time`. The waves are generated at the Doppler-shifted wave number `(ω − k·U)² = g k tanh(kd)`, `U = current_U`; `wave_type=2` takes `current_type=1` only. |
 | `current_U` | `0` | Depth-mean current [m/s]. |
 | `current_z0` | `1e-3` | Bed roughness of the log-law current [m]. |
 | `current_n` | `7` | Power-law exponent denominator, `u ~ (y/d)^(1/n)`. |
