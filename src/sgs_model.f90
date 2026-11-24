@@ -342,24 +342,37 @@ Contains
 
     Integer(Int32) :: i, j, k
     Real   (Int64) :: acc, sums(nyg), cnt(1), cnt_g(1), sums_g(nyg)
+    Integer(Int32) :: ihi, khi
+    Logical        :: is_first, is_last
+    Integer(Int32) :: partner
 
     If ( .Not. Allocated(Tm_amd) ) Then
        Allocate( Tm_amd(nyg) )
        !$acc enter data create(Tm_amd)
     End If
+    ! a periodic direction's last interior cell duplicates its first: leave it out of the plane mean
+    ihi = nxg-1;  khi = nzg-1
+    If ( x_bc_type == 0 ) Then
+       Call x_periodic_partner(is_first, is_last, partner)
+       If ( is_last ) ihi = nxg-2
+    End If
+    If ( z_bc_type == 0 ) Then
+       Call z_periodic_partner(is_first, is_last, partner)
+       If ( is_last ) khi = nzg-2
+    End If
     !$acc parallel loop present(Tscal) private(acc) copyout(sums)
     Do j = 1, nyg
        acc = 0d0
        !$acc loop collapse(2) reduction(+:acc)
-       Do k = 2, nzg-1
-          Do i = 2, nxg-1
+       Do k = 2, khi
+          Do i = 2, ihi
              acc = acc + Tscal(i,j,k)
           End Do
        End Do
        sums(j) = acc
     End Do
     !$acc end parallel loop
-    cnt(1) = Real( (nxg-2)*(nzg-2), Int64 )
+    cnt(1) = Real( (ihi-1)*(khi-1), Int64 )
     Call Mpi_allreduce(sums, sums_g, nyg, Mpi_real8, Mpi_sum, MPI_COMM_WORLD, ierr)
     Call Mpi_allreduce(cnt, cnt_g, 1, Mpi_real8, Mpi_sum, MPI_COMM_WORLD, ierr)
     Tm_amd = sums_g / cnt_g(1)
