@@ -24,8 +24,10 @@ Contains
        Call dfftw_destroy_plan(plan_fz_inv)
     End If
     If ( x_bc_type == 0 ) Then
+#ifndef GPU_POISSON
        Call dfftw_destroy_plan(plan_fx_fwd)
        Call dfftw_destroy_plan(plan_fx_inv)
+#endif
     Else
        Call dfftw_destroy_plan(plan_dct)
     End If
