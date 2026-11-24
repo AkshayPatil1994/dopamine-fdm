@@ -578,9 +578,22 @@ Contains
        Call profiler_start(PROF_CMFR)
        Call compute_bulk_velocity(Ub_now)
        dU_cmfr = Ub_target - Ub_now
-       !$acc kernels present(U)
-       U(2:nx-1,2:nyg-1,2:nzg-1) = U(2:nx-1,2:nyg-1,2:nzg-1) + dU_cmfr
-       !$acc end kernels
+       If ( ibm_input_mode >= 1 ) Then
+          ! the bulk velocity counts fluid cells only: shift the faces between two fluid cells, not the body
+          !$acc parallel loop collapse(3) present(U,phi)
+          Do k = 2, nzg-1
+             Do j = 2, nyg-1
+                Do i = 2, nx-1
+                   If ( phi(i,j,k) >= 0d0 .And. phi(i+1,j,k) >= 0d0 ) U(i,j,k) = U(i,j,k) + dU_cmfr
+                End Do
+             End Do
+          End Do
+          !$acc end parallel loop
+       Else
+          !$acc kernels present(U)
+          U(2:nx-1,2:nyg-1,2:nzg-1) = U(2:nx-1,2:nyg-1,2:nzg-1) + dU_cmfr
+          !$acc end kernels
+       End If
        Call profiler_stop(PROF_CMFR)
        Call profiler_start(PROF_BC)
        Call apply_boundary_conditions(after_projection=.True.)
