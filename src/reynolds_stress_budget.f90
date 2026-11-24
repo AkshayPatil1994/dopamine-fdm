@@ -33,7 +33,7 @@ Module reynolds_stress_budget
 
   ! accumulators (cell-centre, local z-slab): shape (nxm, nym_global, nzm); MPI decomposition is along z only
   Real(Int64), Allocatable :: acc_U(:,:,:), acc_V(:,:,:), acc_W(:,:,:)
-  Real(Int64), Allocatable :: acc_P(:,:,:)
+  Real(Int64), Allocatable :: acc_P(:,:,:), acc_Nut(:,:,:)   ! acc_Nut: <nu_t>, for the mean part of the SGS dissipation
 
   !  2nd moments  (UiUj raw: UU, VV, WW, UV, UW, VW)
   Real(Int64), Allocatable :: acc_UiUj(:,:,:,:)    ! (6, nxm, nym_global, nzm)
@@ -120,6 +120,7 @@ Contains
     Allocate( acc_V      (  nxm, nym_global, nzm) )
     Allocate( acc_W      (  nxm, nym_global, nzm) )
     Allocate( acc_P      (  nxm, nym_global, nzm) )
+    Allocate( acc_Nut    (  nxm, nym_global, nzm) )
     Allocate( acc_UiUj   (6,nxm, nym_global, nzm) )
     Allocate( acc_GijRes (6,nxm, nym_global, nzm) )
     Allocate( acc_GijSGS (6,nxm, nym_global, nzm) )
@@ -160,6 +161,9 @@ Contains
     Real(Int64)    :: inv_dz_k                   ! per-k face-to-face spacing: 1/(z(k)-z(k-1))
     Real(Int64)    :: inv_yg_jm, inv_yg_jp       ! per-j y-grid reciprocals (cell-centre spacing)
     Real(Int64)    :: inv_dy_j                    ! per-j face-to-face spacing: 1/(y(j)-y(j-1))
+    Real(Int64)    :: sm(3,3), gm(3,3)           ! strain rate and velocity-gradient tensors of the cell
+    Integer(Int32) :: cc
+    Integer(Int32), Parameter :: ci_(6) = (/ 1, 2, 3, 1, 1, 2 /), cj_(6) = (/ 1, 2, 3, 2, 3, 3 /)
 
     If ( rsb_active /= 1 ) Return
     If ( istep < rsb_nstart ) Return
@@ -203,6 +207,7 @@ Contains
              acc_V(i-1,j-1,k-1) = acc_V(i-1,j-1,k-1) + dt_step*( vc )
              acc_W(i-1,j-1,k-1) = acc_W(i-1,j-1,k-1) + dt_step*( wc )
              acc_P(i-1,j-1,k-1) = acc_P(i-1,j-1,k-1) + dt_step*( pc )
+             acc_Nut(i-1,j-1,k-1) = acc_Nut(i-1,j-1,k-1) + dt_step*nut_c
 
              ! ── accumulate raw 2nd velocity moments (order: 11,22,33,12,13,23) ──
              acc_UiUj(1,i-1,j-1,k-1) = acc_UiUj(1,i-1,j-1,k-1) + dt_step*( uc*uc )
@@ -305,13 +310,16 @@ Contains
              acc_GijRes(6,i-1,j-1,k-1) = acc_GijRes(6,i-1,j-1,k-1) + dt_step*( &
                   dvdx*dwdx + dvdy*dwdy + dvdz*dwdz )
 
-             ! ── SGS dissipation: 2*nu_t*s_ij ──────────────────────────────
-             acc_GijSGS(1,i-1,j-1,k-1) = acc_GijSGS(1,i-1,j-1,k-1) + dt_step*( 2d0*nut_c*sij_11 )
-             acc_GijSGS(2,i-1,j-1,k-1) = acc_GijSGS(2,i-1,j-1,k-1) + dt_step*( 2d0*nut_c*sij_22 )
-             acc_GijSGS(3,i-1,j-1,k-1) = acc_GijSGS(3,i-1,j-1,k-1) + dt_step*( 2d0*nut_c*sij_33 )
-             acc_GijSGS(4,i-1,j-1,k-1) = acc_GijSGS(4,i-1,j-1,k-1) + dt_step*( 2d0*nut_c*sij_12 )
-             acc_GijSGS(5,i-1,j-1,k-1) = acc_GijSGS(5,i-1,j-1,k-1) + dt_step*( 2d0*nut_c*sij_13 )
-             acc_GijSGS(6,i-1,j-1,k-1) = acc_GijSGS(6,i-1,j-1,k-1) + dt_step*( 2d0*nut_c*sij_23 )
+             ! ── SGS dissipation 2 nu_t (s_ik d_k u_j + s_jk d_k u_i); its mean part is removed in compute_budget_terms ──
+             sm(1,1) = sij_11;  sm(2,2) = sij_22;  sm(3,3) = sij_33
+             sm(1,2) = sij_12;  sm(2,1) = sij_12;  sm(1,3) = sij_13;  sm(3,1) = sij_13;  sm(2,3) = sij_23;  sm(3,2) = sij_23
+             gm(1,1) = dudx;  gm(2,1) = dudy;  gm(3,1) = dudz     ! gm(k,j) = d_k u_j
+             gm(1,2) = dvdx;  gm(2,2) = dvdy;  gm(3,2) = dvdz
+             gm(1,3) = dwdx;  gm(2,3) = dwdy;  gm(3,3) = dwdz
+             Do cc = 1, 6
+                acc_GijSGS(cc,i-1,j-1,k-1) = acc_GijSGS(cc,i-1,j-1,k-1) + dt_step*2d0*nut_c* &
+                     Sum( sm(ci_(cc),:)*gm(:,cj_(cc)) + sm(cj_(cc),:)*gm(:,ci_(cc)) )
+             End Do
 
              ! ── pressure-strain: p * (du_i/dx_j + du_j/dx_i) ────────
              acc_PiStrain(1,i-1,j-1,k-1) = acc_PiStrain(1,i-1,j-1,k-1) + dt_step*( 2d0*pc*dudx )
@@ -338,7 +346,7 @@ Contains
     ! allocated once on the first call and reused every rsb_freq window (Save + guarded Allocate), avoiding
     ! heap churn on these multi-MB rank-0 arrays
     Real(Int64), Allocatable, Save :: g_U(:,:,:),  g_V(:,:,:),  g_W(:,:,:)
-    Real(Int64), Allocatable, Save :: g_P(:,:,:)
+    Real(Int64), Allocatable, Save :: g_P(:,:,:), g_Nut(:,:,:)
     Real(Int64), Allocatable, Save :: g_UiUj(:,:,:,:)
     Real(Int64), Allocatable, Save :: g_GijRes(:,:,:,:), g_GijSGS(:,:,:,:)
     Real(Int64), Allocatable, Save :: g_PiStrain(:,:,:,:), g_PVel(:,:,:,:)
@@ -374,6 +382,7 @@ Contains
        Allocate( g_V      (  nxm_global, nym_global, nzm_global) )
        Allocate( g_W      (  nxm_global, nym_global, nzm_global) )
        Allocate( g_P      (  nxm_global, nym_global, nzm_global) )
+       Allocate( g_Nut    (  nxm_global, nym_global, nzm_global) )
        Allocate( g_UiUj   (6,nxm_global, nym_global, nzm_global) )
        Allocate( g_GijRes (6,nxm_global, nym_global, nzm_global) )
        Allocate( g_GijSGS (6,nxm_global, nym_global, nzm_global) )
@@ -388,6 +397,7 @@ Contains
     Call reduce_to_rank0(acc_V,      g_V,       nxm*nym_global*nzm)
     Call reduce_to_rank0(acc_W,      g_W,       nxm*nym_global*nzm)
     Call reduce_to_rank0(acc_P,      g_P,       nxm*nym_global*nzm)
+    Call reduce_to_rank0(acc_Nut,    g_Nut,     nxm*nym_global*nzm)
     Call reduce_to_rank0_4d(acc_UiUj,    g_UiUj,    6,nxm,nym_global,nzm)
     Call reduce_to_rank0_4d(acc_GijRes,  g_GijRes,  6,nxm,nym_global,nzm)
     Call reduce_to_rank0_4d(acc_GijSGS,  g_GijSGS,  6,nxm,nym_global,nzm)
@@ -413,7 +423,7 @@ Contains
 
        ! scale by 1/t_accum
        g_U       = g_U       * dn;  g_V  = g_V  * dn;  g_W = g_W * dn
-       g_P       = g_P       * dn
+       g_P       = g_P       * dn;  g_Nut = g_Nut * dn
        g_UiUj    = g_UiUj    * dn
        g_GijRes  = g_GijRes  * dn
        g_GijSGS  = g_GijSGS  * dn
@@ -439,7 +449,7 @@ Contains
 
        ! compute central moments and all budget terms on the output grid
        Call compute_budget_terms( &
-            g_U, g_V, g_W, g_P, g_UiUj, g_GijRes, g_GijSGS, &
+            g_U, g_V, g_W, g_P, g_Nut, g_UiUj, g_GijRes, g_GijSGS, &
             g_PiStrain, g_PVel, g_TijY, g_TijX, g_TijZ,      &
             Rij, Pij, epsRes, epsSGS, PiStrain,               &
             DTij, Dnuij, PhiPij, Umean, Resid)
@@ -523,7 +533,7 @@ Contains
 
     If ( rsb_active /= 1 ) Return
 
-    Deallocate(acc_U, acc_V, acc_W, acc_P)
+    Deallocate(acc_U, acc_V, acc_W, acc_P, acc_Nut)
     Deallocate(acc_UiUj, acc_GijRes, acc_GijSGS)
     Deallocate(acc_PiStrain, acc_PVel, acc_TijY)
     If ( Allocated(acc_TijX) ) Deallocate(acc_TijX)
@@ -537,7 +547,7 @@ Contains
 
   !  Private helper: zero_accumulators
   Subroutine zero_accumulators
-    acc_U        = 0d0;  acc_V = 0d0;  acc_W = 0d0;  acc_P = 0d0
+    acc_U        = 0d0;  acc_V = 0d0;  acc_W = 0d0;  acc_P = 0d0;  acc_Nut = 0d0
     acc_UiUj     = 0d0
     acc_GijRes   = 0d0
     acc_GijSGS   = 0d0
@@ -624,7 +634,7 @@ Contains
   !> compute_budget_terms: rank 0 only, full global grid; homogeneous averaging comes after the central
   !  moments
   Subroutine compute_budget_terms( &
-       gU, gV, gW, gP, gUiUj, gGijRes, gGijSGS,     &
+       gU, gV, gW, gP, gNut, gUiUj, gGijRes, gGijSGS,     &
        gPiStrain, gPVel, gTijY, gTijX, gTijZ,         &
        Rij, Pij, epsResOut, epsSGSOut, PiStrainOut,    &
        DTijOut, DnuijOut, PhiPijOut, UmeanOut, ResidOut)
@@ -633,6 +643,7 @@ Contains
     Real(Int64), Intent(In) :: gV(nxm_global,nym_global,nzm_global)
     Real(Int64), Intent(In) :: gW(nxm_global,nym_global,nzm_global)
     Real(Int64), Intent(In) :: gP(nxm_global,nym_global,nzm_global)
+    Real(Int64), Intent(In) :: gNut(nxm_global,nym_global,nzm_global)
     Real(Int64), Intent(In) :: gUiUj   (N_COMP,nxm_global,nym_global,nzm_global)
     Real(Int64), Intent(In) :: gGijRes (N_COMP,nxm_global,nym_global,nzm_global)
     Real(Int64), Intent(In) :: gGijSGS (N_COMP,nxm_global,nym_global,nzm_global)
@@ -821,22 +832,9 @@ Contains
                        (xm_global(nxm_global)-xm_global(nxm_global-1))
              End If
 
-             If ( j > 1 .And. j < nym_global ) Then
-                dUdy = (gU(i,j+1,k) - gU(i,j-1,k)) / (ym_global(j+1) - ym_global(j-1))
-                dVdy = (gV(i,j+1,k) - gV(i,j-1,k)) / (ym_global(j+1) - ym_global(j-1))
-                dWdy = (gW(i,j+1,k) - gW(i,j-1,k)) / (ym_global(j+1) - ym_global(j-1))
-             Else If ( j == 1 ) Then
-                dUdy = (gU(i,2,k) - gU(i,1,k)) / (ym_global(2) - ym_global(1))
-                dVdy = (gV(i,2,k) - gV(i,1,k)) / (ym_global(2) - ym_global(1))
-                dWdy = (gW(i,2,k) - gW(i,1,k)) / (ym_global(2) - ym_global(1))
-             Else
-                dUdy = (gU(i,nym_global,k)-gU(i,nym_global-1,k)) / &
-                       (ym_global(nym_global)-ym_global(nym_global-1))
-                dVdy = (gV(i,nym_global,k)-gV(i,nym_global-1,k)) / &
-                       (ym_global(nym_global)-ym_global(nym_global-1))
-                dWdy = (gW(i,nym_global,k)-gW(i,nym_global-1,k)) / &
-                       (ym_global(nym_global)-ym_global(nym_global-1))
-             End If
+             ! U and W: the stencil of accumulate_rsb (so the subtraction cancels exactly); V: central on cell centres
+             dUdy = ddy_raw(gU, i, j, k);  dWdy = ddy_raw(gW, i, j, k)
+             dVdy = ddy_wall(gV, i, j, k)
 
              If ( k > 1 .And. k < nzm_global ) Then
                 dUdz = (gU(i,j,k+1) - gU(i,j,k-1)) / (zm_global(k+1) - zm_global(k-1))
@@ -881,13 +879,7 @@ Contains
              ! one-sided at boundaries
              Do c = 1, N_COMP
                 ! d^2 R_ij / dy^2  (always computed)
-                If ( j > 1 .And. j < nym_global ) Then
-                   dRij_dy = ( (Rij_g(c,i,j+1,k)-Rij_g(c,i,j,k))/(ym_global(j+1)-ym_global(j)) &
-                              -(Rij_g(c,i,j,k)-Rij_g(c,i,j-1,k))/(ym_global(j)-ym_global(j-1)) ) &
-                             / ( 0.5d0*(ym_global(j+1)-ym_global(j-1)) )
-                Else
-                   dRij_dy = 0d0   ! wall: Rij=0 by no-slip; d2/dy2=0 at boundary node
-                End If
+                dRij_dy = d2dy2_wall(Rij_g(c,:,:,:), i, j, k)
 
                 ! d^2 R_ij / dx^2  (only if x is not homogeneous)
                 dRij_dx = 0d0
@@ -907,6 +899,26 @@ Contains
 
                 Dnuij_g(c,i,j,k) = nu * (dRij_dx + dRij_dy + dRij_dz)
              End Do
+
+             ! epsSGS: remove the mean part 2<nu_t>(S_ik d_k U_j + S_jk d_k U_i) (<nu_t'> correlations are kept)
+             Block
+               Real(Int64) :: Sb(3,3), Gb(3,3)
+               Integer(Int32) :: cs
+               Integer(Int32), Parameter :: cia(6) = (/ 1, 2, 3, 1, 1, 2 /), cja(6) = (/ 1, 2, 3, 2, 3, 3 /)
+               Gb(1,1) = dUdx;  Gb(2,1) = dUdy;  Gb(3,1) = dUdz
+               Gb(1,2) = dVdx;  Gb(2,2) = dVdy;  Gb(3,2) = dVdz
+               Gb(1,3) = dWdx;  Gb(2,3) = dWdy;  Gb(3,3) = dWdz
+               Do cs = 1, 3
+                  Sb(cs,cs) = Gb(cs,cs)
+               End Do
+               Sb(1,2) = 0.5d0*(Gb(2,1)+Gb(1,2));  Sb(2,1) = Sb(1,2)
+               Sb(1,3) = 0.5d0*(Gb(3,1)+Gb(1,3));  Sb(3,1) = Sb(1,3)
+               Sb(2,3) = 0.5d0*(Gb(3,2)+Gb(2,3));  Sb(3,2) = Sb(2,3)
+               Do cs = 1, 6
+                  epsSGS_g(cs,i,j,k) = epsSGS_g(cs,i,j,k) - 2d0*gNut(i,j,k)* &
+                       Sum( Sb(cia(cs),:)*Gb(:,cja(cs)) + Sb(cja(cs),:)*Gb(:,cia(cs)) )
+               End Do
+             End Block
 
              ! epsRes: subtract the mean-gradient part, 2nu*(d<ui>/dxk)(d<uj>/dxk)
              epsRes_g(1,i,j,k) = epsRes_g(1,i,j,k) - 2d0*nu*(dUdx**2 + dUdy**2 + dUdz**2)
@@ -935,12 +947,7 @@ Contains
           Do i = 1, nxm_global
              Do c = 1, N_COMP
                 ! y-direction (always)
-                If ( j > 1 .And. j < nym_global ) Then
-                   dTy_dy = (cTijY(c,i,j+1,k)-cTijY(c,i,j-1,k)) / &
-                            (ym_global(j+1)-ym_global(j-1))
-                Else
-                   dTy_dy = 0d0
-                End If
+                dTy_dy = ddy_wall(cTijY(c,:,:,:), i, j, k)
 
                 dTx_dx = 0d0
                 If ( .Not. hom_x .And. i > 1 .And. i < nxm_global ) Then
@@ -971,9 +978,8 @@ Contains
              dPux_dx = 0d0
              If ( .Not. hom_x .And. i > 1 .And. i < nxm_global ) &
                 dPux_dx = (pu_c(i+1,j,k)-pu_c(i-1,j,k))/(xm_global(i+1)-xm_global(i-1))
-             dPuy_dy = 0d0
-             If ( j > 1 .And. j < nym_global ) &
-                dPuy_dy = (pu_c(i,j+1,k)-pu_c(i,j-1,k))/(ym_global(j+1)-ym_global(j-1))
+             dPuy_dy = ddy_wall(pu_c, i, j, k)
+             dPuy_dy = (pu_c(i,j+1,k)-pu_c(i,j-1,k))/(ym_global(j+1)-ym_global(j-1))
              dPuz_dz = 0d0
              If ( .Not. hom_z .And. k > 1 .And. k < nzm_global ) &
                 dPuz_dz = (pu_c(i,j,k+1)-pu_c(i,j,k-1))/(zm_global(k+1)-zm_global(k-1))
@@ -981,9 +987,8 @@ Contains
              dPvx_dx = 0d0
              If ( .Not. hom_x .And. i > 1 .And. i < nxm_global ) &
                 dPvx_dx = (pv_c(i+1,j,k)-pv_c(i-1,j,k))/(xm_global(i+1)-xm_global(i-1))
-             dPvy_dy = 0d0
-             If ( j > 1 .And. j < nym_global ) &
-                dPvy_dy = (pv_c(i,j+1,k)-pv_c(i,j-1,k))/(ym_global(j+1)-ym_global(j-1))
+             dPvy_dy = ddy_wall(pv_c, i, j, k)
+             dPvy_dy = (pv_c(i,j+1,k)-pv_c(i,j-1,k))/(ym_global(j+1)-ym_global(j-1))
              dPvz_dz = 0d0
              If ( .Not. hom_z .And. k > 1 .And. k < nzm_global ) &
                 dPvz_dz = (pv_c(i,j,k+1)-pv_c(i,j,k-1))/(zm_global(k+1)-zm_global(k-1))
@@ -991,9 +996,8 @@ Contains
              dPwx_dx = 0d0
              If ( .Not. hom_x .And. i > 1 .And. i < nxm_global ) &
                 dPwx_dx = (pw_c(i+1,j,k)-pw_c(i-1,j,k))/(xm_global(i+1)-xm_global(i-1))
-             dPwy_dy = 0d0
-             If ( j > 1 .And. j < nym_global ) &
-                dPwy_dy = (pw_c(i,j+1,k)-pw_c(i,j-1,k))/(ym_global(j+1)-ym_global(j-1))
+             dPwy_dy = ddy_wall(pw_c, i, j, k)
+             dPwy_dy = (pw_c(i,j+1,k)-pw_c(i,j-1,k))/(ym_global(j+1)-ym_global(j-1))
              dPwz_dz = 0d0
              If ( .Not. hom_z .And. k > 1 .And. k < nzm_global ) &
                 dPwz_dz = (pw_c(i,j,k+1)-pw_c(i,j,k-1))/(zm_global(k+1)-zm_global(k-1))
@@ -1029,6 +1033,83 @@ Contains
     Deallocate(cTijY, cTijX, cTijZ)
     Deallocate(pu_c, pv_c, pw_c)
 
+  Contains
+
+    Logical Function wall_y(side)
+      Integer(Int32), Intent(In) :: side   ! 1 low, 2 high: no-slip wall (the fluctuation moments vanish there)
+      If ( side == 1 ) Then
+         wall_y = ( y_bc_type == 1 .And. bc_face_ylo == 1 )
+      Else
+         wall_y = ( y_bc_type == 1 .And. bc_face_yhi == 1 )
+      End If
+    End Function wall_y
+
+    !> d/dy of a cell-centred field on the non-uniform ym grid; next to a no-slip wall the wall value 0 closes the
+    !  stencil (the first cell centre is not the wall), periodic y wraps, free slip gives 0
+    Real(Int64) Function ddy_wall(F, i, j, k)
+      Real(Int64),    Intent(In) :: F(:,:,:)
+      Integer(Int32), Intent(In) :: i, j, k
+      If ( j > 1 .And. j < nym_global ) Then
+         ddy_wall = ( F(i,j+1,k) - F(i,j-1,k) ) / ( ym_global(j+1) - ym_global(j-1) )
+      Else If ( y_bc_type == 0 ) Then
+         ddy_wall = ( F(i,2,k) - F(i,nym_global-1,k) ) / ( 2d0*( ym_global(2) - ym_global(1) ) )
+      Else If ( j == 1 .And. wall_y(1) ) Then
+         ddy_wall = F(i,2,k) / ( ym_global(2) - y_global(1) )
+      Else If ( j == nym_global .And. wall_y(2) ) Then
+         ddy_wall = -F(i,nym_global-1,k) / ( y_global(ny_global) - ym_global(nym_global-1) )
+      Else
+         ddy_wall = 0d0
+      End If
+    End Function ddy_wall
+
+    !> d^2/dy^2 of a cell-centred field, same wall closure as ddy_wall
+    Real(Int64) Function d2dy2_wall(F, i, j, k)
+      Real(Int64),    Intent(In) :: F(:,:,:)
+      Integer(Int32), Intent(In) :: i, j, k
+      Real(Int64) :: fm, fp, hm, hp
+      d2dy2_wall = 0d0
+      If ( j > 1 .And. j < nym_global ) Then
+         fm = F(i,j-1,k);  fp = F(i,j+1,k)
+         hm = ym_global(j) - ym_global(j-1);  hp = ym_global(j+1) - ym_global(j)
+      Else If ( y_bc_type == 0 ) Then
+         fm = F(i,nym_global-1,k);  fp = F(i,2,k)
+         hm = ym_global(2) - ym_global(1);  hp = hm
+      Else If ( j == 1 .And. wall_y(1) ) Then
+         fm = 0d0;  fp = F(i,2,k)
+         hm = ym_global(1) - y_global(1);  hp = ym_global(2) - ym_global(1)
+      Else If ( j == nym_global .And. wall_y(2) ) Then
+         fm = F(i,nym_global-1,k);  fp = 0d0
+         hm = ym_global(nym_global) - ym_global(nym_global-1);  hp = y_global(ny_global) - ym_global(nym_global)
+      Else
+         Return
+      End If
+      d2dy2_wall = 2d0*( ( fp - F(i,j,k) )/hp - ( F(i,j,k) - fm )/hm ) / ( hm + hp )
+    End Function d2dy2_wall
+
+    !> d/dy of a cell-centred mean U or W with the stencil of accumulate_rsb (mean of the two one-sided differences
+    !  on the yg grid, mirror ghost: -F at a no-slip wall, +F at free slip, wrap when periodic)
+    Real(Int64) Function ddy_raw(F, i, j, k)
+      Real(Int64),    Intent(In) :: F(:,:,:)
+      Integer(Int32), Intent(In) :: i, j, k
+      Real(Int64) :: fm, fp
+      If ( j > 1 ) Then
+         fm = F(i,j-1,k)
+      Else If ( y_bc_type == 0 ) Then
+         fm = F(i,nym_global-1,k)
+      Else
+         fm = Merge(-F(i,1,k), F(i,1,k), wall_y(1))
+      End If
+      If ( j < nym_global ) Then
+         fp = F(i,j+1,k)
+      Else If ( y_bc_type == 0 ) Then
+         fp = F(i,2,k)
+      Else
+         fp = Merge(-F(i,nym_global,k), F(i,nym_global,k), wall_y(2))
+      End If
+      ddy_raw = 0.5d0*( ( F(i,j,k) - fm )/( yg_global(j+1) - yg_global(j) ) + &
+                        ( fp - F(i,j,k) )/( yg_global(j+2) - yg_global(j+1) ) )
+    End Function ddy_raw
+
   End Subroutine compute_budget_terms
 
 
@@ -1039,13 +1120,17 @@ Contains
     Real(Int64),    Intent(In)  :: src(nc, nxm_global, nym_global, nzm_global)
     Real(Int64),    Intent(Out) :: dst(nc, out_nx, out_ny, out_nz)
 
-    Integer(Int32) :: i, j, k, c
+    Integer(Int32) :: i, j, k, c, nxe, nze
+
+    ! a periodic direction's last cell duplicates its first: average the distinct cells only
+    nxe = nxm_global - Merge(1, 0, x_bc_type == 0)
+    nze = nzm_global - Merge(1, 0, z_bc_type == 0)
 
     If ( hom_x .And. hom_z ) Then
        ! Average over both x and z → output shape (nc, 1, nym_global, 1)
        Do j = 1, nym_global
           Do c = 1, nc
-             dst(c, 1, j, 1) = Sum( src(c, :, j, :) ) / Real(nxm_global * nzm_global, Int64)
+             dst(c, 1, j, 1) = Sum( src(c, 1:nxe, j, 1:nze) ) / Real(nxe * nze, Int64)
           End Do
        End Do
 
@@ -1054,7 +1139,7 @@ Contains
        Do k = 1, nzm_global
           Do j = 1, nym_global
              Do c = 1, nc
-                dst(c, 1, j, k) = Sum( src(c, :, j, k) ) / Real(nxm_global, Int64)
+                dst(c, 1, j, k) = Sum( src(c, 1:nxe, j, k) ) / Real(nxe, Int64)
              End Do
           End Do
        End Do
@@ -1064,7 +1149,7 @@ Contains
        Do i = 1, nxm_global
           Do j = 1, nym_global
              Do c = 1, nc
-                dst(c, i, j, 1) = Sum( src(c, i, j, :) ) / Real(nzm_global, Int64)
+                dst(c, i, j, 1) = Sum( src(c, i, j, 1:nze) ) / Real(nze, Int64)
              End Do
           End Do
        End Do
