@@ -950,10 +950,10 @@ Contains
   Subroutine set_wall_stress
 
     Real(Int64), Parameter :: cgate = 0.05d0
-    Integer(Int32) :: i, k, iw, jw, jn, jm, ia, ib, ka, kb, ii, kk, ph(nxg,nzg), pa, pb, ph_keep
+    Integer(Int32) :: i, k, iw, jw, jn, jm, ia, ib, ka, kb, ii, kk, ph(nxg,nzg), ph0(nxg,nzg), pa, pb, ph_keep
     Real(Int64) :: ym, z0w, ut, ux, wz, ur, um, nul, rhof, sgn
 
-    !$acc data create(ph) present(Cv,U,V,W,vp_rfu,vp_rfw,wt_u,wt_w,wt_on_u,wt_on_w)
+    !$acc data create(ph,ph0) present(Cv,U,V,W,vp_rfu,vp_rfw,wt_u,wt_w,wt_on_u,wt_on_w)
     !$acc kernels
     wt_on_u = .False.;  wt_on_w = .False.
     !$acc end kernels
@@ -970,21 +970,26 @@ Contains
              If ( Max(Cv(i,jw,k), Cv(i,jn,k), Cv(i,jm,k)) <= cgate ) ph(i,k) = -1
           End Do
        End Do
-       ! the in-place sweep below depends on the visiting order, so it stays sequential
-       !$acc serial default(present)
+       ! a cell keeps its phase only if all its neighbours had it before the sweep (the update must not read
+       ! values already zeroed by the sweep itself)
+       !$acc parallel loop collapse(2) default(present)
        Do k = 1, nzg
-          ka = Max(k-1, 1);  kb = Min(k+1, nzg)
           Do i = 1, nxg
-             ia = Max(i-1, 1);  ib = Min(i+1, nxg)
-             ph_keep = ph(i,k)
+             ph0(i,k) = ph(i,k)
+          End Do
+       End Do
+       !$acc parallel loop collapse(2) default(present) private(ia,ib,ka,kb,ph_keep,ii,kk)
+       Do k = 1, nzg
+          Do i = 1, nxg
+             ka = Max(k-1, 1);  kb = Min(k+1, nzg);  ia = Max(i-1, 1);  ib = Min(i+1, nxg)
+             ph_keep = ph0(i,k)
              Do kk = ka, kb
                 Do ii = ia, ib
-                   If ( ph(ii,kk) /= ph_keep ) ph(i,k) = 0
+                   If ( ph0(ii,kk) /= ph_keep ) ph(i,k) = 0
                 End Do
              End Do
           End Do
        End Do
-       !$acc end serial
        !$acc parallel loop collapse(2) default(present) private(pa,pb,ux,wz,ur,nul,um,ut,rhof)
        Do k = 2, nzg-1
           Do i = 2, nx-1
