@@ -596,6 +596,8 @@ Contains
 
     ! ---- Broadcast everything to all ranks ---------------------------
 
+    Call Mpi_bcast ( filein,   Len(filein),  MPI_character, 0, MPI_COMM_WORLD, ierr )
+    Call Mpi_bcast ( fileout,  Len(fileout), MPI_character, 0, MPI_COMM_WORLD, ierr )
     Call Mpi_bcast ( nx_global,            1, MPI_integer,   0, MPI_COMM_WORLD, ierr )
     Call Mpi_bcast ( ny_global,            1, MPI_integer,   0, MPI_COMM_WORLD, ierr )
     Call Mpi_bcast ( nz_global,            1, MPI_integer,   0, MPI_COMM_WORLD, ierr )
