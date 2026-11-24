@@ -72,7 +72,7 @@ Contains
           T%ex_f(i,m) = Exp( Cmplx(0d0, kk*Real(i1_global(myid)+i-2, Int64)*d(1), Int64) )
        End Do
        Do i = 1, nxg
-          T%ex_c(i,m) = Exp( Cmplx(0d0, kk*(Real(ig1_global(myid)+i-2, Int64)-1.5d0)*d(1), Int64) )
+          T%ex_c(i,m) = Exp( Cmplx(0d0, kk*(Real(ig1_global(myid)+i-2, Int64)-0.5d0)*d(1), Int64) )
        End Do
        kk = 2d0*pi*Real(m, Int64)/P(2)
        Do i = 1, ny

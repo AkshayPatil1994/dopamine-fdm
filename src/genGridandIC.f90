@@ -335,7 +335,7 @@ Contains
 				Do jj = 2, ny_global-1
 					Do ii = 2, nxg-1
 						ii_glob = ig1_global(myid) + ii - 2
-						x_c = 0.5d0 * ( x_global(ii_glob-1) + x_global(ii_glob) )
+						x_c = 0.5d0 * ( x_global(ii_glob) + x_global(ii_glob+1) )
 						V(ii,jj,kk) = -Utarget*(kx_tgv/ky_tgv) * dcos(kx_tgv*x_c) * dsin(ky_tgv*y_global(jj)) * dcos(kz_tgv*z_c)
 					End Do
 				End Do
@@ -404,7 +404,7 @@ Contains
 					y_c = y_global(jj)
 					Do ii = 2, nxg-1
 						ii_glob = ig1_global(myid) + ii - 2
-						x_c = 0.5d0 * ( x_global(ii_glob-1) + x_global(ii_glob) )
+						x_c = 0.5d0 * ( x_global(ii_glob) + x_global(ii_glob+1) )
 						V(ii,jj,kk) = &
 							- eps1_tm*alpha1_tm * cos(alpha1_tm*y_c)*sin(beta1_tm*x_c) &
 							- eps2_tm*alpha2_tm * cos(alpha2_tm*y_c)*sin(beta2_tm*x_c)
@@ -419,7 +419,7 @@ Contains
 					y_c = 0.5d0 * ( y_global(jj-1) + y_global(jj) )
 					Do ii = 2, nxg-1
 						ii_glob = ig1_global(myid) + ii - 2
-						x_c = 0.5d0 * ( x_global(ii_glob-1) + x_global(ii_glob) )
+						x_c = 0.5d0 * ( x_global(ii_glob) + x_global(ii_glob+1) )
 						W(ii,jj,kk) = &
 							  eps1_tm * sin(alpha1_tm*y_c)*sin(beta1_tm*x_c) &
 							+ eps2_tm * sin(alpha2_tm*y_c)*sin(beta2_tm*x_c)
@@ -628,7 +628,7 @@ Contains
 					y_norm = 2.0d0 * y_c / Ly_i - 1.0d0
 					Do ii = 2, nxg-1
 						ii_glob = ig1_global(myid) + ii - 2
-						x_c = 0.5d0 * ( x_global(ii_glob-1) + x_global(ii_glob) )
+						x_c = 0.5d0 * ( x_global(ii_glob) + x_global(ii_glob+1) )
 						! Structured perturbations (large- and small-scale)
 						V(ii,jj,kk) = noise_frac       * sin(alpha_ls*x_c)*sin(beta_ls*z_c) &
 						            + 0.1d0*noise_frac  * sin(alpha_ss*x_c)*sin(beta_ss*z_c)
@@ -647,7 +647,7 @@ Contains
 				Do jj = 2, nyg_global-1
 					Do ii = 2, nxg-1
 						ii_glob = ig1_global(myid) + ii - 2
-						x_c = 0.5d0 * ( x_global(ii_glob-1) + x_global(ii_glob) )
+						x_c = 0.5d0 * ( x_global(ii_glob) + x_global(ii_glob+1) )
 						W(ii,jj,kk) = -noise_frac      *alpha_ls * cos(alpha_ls*x_c)*sin(beta_ls*z_f) &
 						              -0.1d0*noise_frac*alpha_ss * cos(alpha_ss*x_c)*sin(beta_ss*z_f)
 					End Do
