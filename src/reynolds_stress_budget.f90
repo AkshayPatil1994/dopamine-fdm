@@ -979,7 +979,6 @@ Contains
              If ( .Not. hom_x .And. i > 1 .And. i < nxm_global ) &
                 dPux_dx = (pu_c(i+1,j,k)-pu_c(i-1,j,k))/(xm_global(i+1)-xm_global(i-1))
              dPuy_dy = ddy_wall(pu_c, i, j, k)
-             dPuy_dy = (pu_c(i,j+1,k)-pu_c(i,j-1,k))/(ym_global(j+1)-ym_global(j-1))
              dPuz_dz = 0d0
              If ( .Not. hom_z .And. k > 1 .And. k < nzm_global ) &
                 dPuz_dz = (pu_c(i,j,k+1)-pu_c(i,j,k-1))/(zm_global(k+1)-zm_global(k-1))
@@ -988,7 +987,6 @@ Contains
              If ( .Not. hom_x .And. i > 1 .And. i < nxm_global ) &
                 dPvx_dx = (pv_c(i+1,j,k)-pv_c(i-1,j,k))/(xm_global(i+1)-xm_global(i-1))
              dPvy_dy = ddy_wall(pv_c, i, j, k)
-             dPvy_dy = (pv_c(i,j+1,k)-pv_c(i,j-1,k))/(ym_global(j+1)-ym_global(j-1))
              dPvz_dz = 0d0
              If ( .Not. hom_z .And. k > 1 .And. k < nzm_global ) &
                 dPvz_dz = (pv_c(i,j,k+1)-pv_c(i,j,k-1))/(zm_global(k+1)-zm_global(k-1))
@@ -997,7 +995,6 @@ Contains
              If ( .Not. hom_x .And. i > 1 .And. i < nxm_global ) &
                 dPwx_dx = (pw_c(i+1,j,k)-pw_c(i-1,j,k))/(xm_global(i+1)-xm_global(i-1))
              dPwy_dy = ddy_wall(pw_c, i, j, k)
-             dPwy_dy = (pw_c(i,j+1,k)-pw_c(i,j-1,k))/(ym_global(j+1)-ym_global(j-1))
              dPwz_dz = 0d0
              If ( .Not. hom_z .And. k > 1 .And. k < nzm_global ) &
                 dPwz_dz = (pw_c(i,j,k+1)-pw_c(i,j,k-1))/(zm_global(k+1)-zm_global(k-1))
