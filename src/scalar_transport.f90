@@ -187,7 +187,10 @@ Contains
              End If
 
              dy_f  = y(j) - y(j-1)
-             adv_y = ( (V_(i,j,k) - w_settle)*C_hi - (V_(i,j-1,k) - w_settle)*C_lo ) / dy_f
+             ! the top wall closes the domain: no settling flux enters through it (V = 0 there)
+             vf = V_(i,j,k) - w_settle
+             If ( y_bc_type == 1 .And. j == nyg-1 ) vf = 0d0
+             adv_y = ( vf*C_hi - (V_(i,j-1,k) - w_settle)*C_lo ) / dy_f
 
              !-------- z-advection (W_ on z-faces) -------------------------
              ! -- high face (k+1/2) at z(k): W_(i,j,k)
