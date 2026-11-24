@@ -22,6 +22,8 @@ Module waves
   Integer(Int32) :: wv_n = 0                   ! number of linear components
   Real(Int64), Allocatable, Dimension(:) :: wv_a, wv_k, wv_w, wv_ph
   Real(Int64) :: wv_d = 0d0, wv_g = 9.81d0
+  ! depth-mean current of the throughflow: the waves are generated at the Doppler-shifted wave number
+  Real(Int64) :: wv_ubar = 0d0
   ! stream-function solution (wave_type 2): wave number, phase speed, Eulerian mean-current definition,
   ! coefficients
   Integer(Int32) :: sf_n = 0
@@ -36,20 +38,31 @@ Module waves
 Contains
 
   !> Wave number from the finite-depth dispersion relation w^2 = g k tanh(k d)
-  Function wave_number(om, d, g) Result(k)
+  Function wave_number(om, d, g, ub) Result(k)
+
+    Use mpi, Only : MPI_COMM_WORLD
 
     Real(Int64), Intent(In) :: om, d, g
-    Real(Int64) :: k, f, df
-    Integer(Int32) :: it
+    Real(Int64), Intent(In), Optional :: ub
+    Real(Int64) :: k, f, df, u, sg, th
+    Integer(Int32) :: it, ierr
 
+    u = 0d0
+    If ( Present(ub) ) u = ub
     k = om*om/g
     If ( k*d < 1d0 ) k = om/Sqrt(g*d)
     Do it = 1, 100
-       f  = g*k*Tanh(k*d) - om*om
-       df = g*Tanh(k*d) + g*k*d/Cosh(k*d)**2
+       sg = om - k*u
+       th = Tanh(k*d)
+       f  = sg*sg - g*k*th
+       df = -2d0*u*sg - g*th - g*k*d/Cosh(k*d)**2
        k = k - f/df
        If ( Abs(f) < 1d-14*om*om ) Exit
     End Do
+    If ( u /= 0d0 .And. ( Abs(f) > 1d-10*om*om .Or. om - k*u <= 0d0 .Or. k <= 0d0 ) ) Then
+       Write(*,'(A)') ' ERROR: &WAVES no Doppler-shifted wave number: the opposing current blocks this frequency'
+       Call MPI_Abort(MPI_COMM_WORLD, 1, ierr)
+    End If
 
   End Function wave_number
 
@@ -65,6 +78,7 @@ Contains
     pi_ = 4d0*Atan(1d0)
     wv_d = vof_level
     wv_g = grav
+    wv_ubar = Merge(current_U, 0d0, current_type > 0)
     Allocate( wv_in_u(nyg), wv_in_v(ny), wv_in_m(nyg), wv_in_mv(ny) )
     wv_in_u = 0d0;  wv_in_v = 0d0;  wv_in_m = 0d0;  wv_in_mv = 0d0
     !$acc enter data copyin(wv_in_u,wv_in_v,wv_in_m,wv_in_mv)
@@ -74,7 +88,7 @@ Contains
        wv_n = 1
        Allocate( wv_a(1), wv_k(1), wv_w(1), wv_ph(1) )
        om = 2d0*pi_/wave_period
-       wv_w(1) = om;  wv_k(1) = wave_number(om, wv_d, wv_g);  wv_a(1) = 0.5d0*wave_height;  wv_ph(1) = wave_phase
+       wv_w(1) = om;  wv_k(1) = wave_number(om, wv_d, wv_g, wv_ubar);  wv_a(1) = 0.5d0*wave_height;  wv_ph(1) = wave_phase
     Case(2)
        Call stream_function_solve
     Case(3)
@@ -104,7 +118,7 @@ Contains
           Call Random_number(r)
           wv_ph(i) = 2d0*pi_*r
           wv_w(i) = 2d0*pi_*f
-          wv_k(i) = wave_number(wv_w(i), wv_d, wv_g)
+          wv_k(i) = wave_number(wv_w(i), wv_d, wv_g, wv_ubar)
           wv_a(i) = Sqrt(2d0*alpha_j*sp(i)*df)
        End Do
        Deallocate( sp, seed )
@@ -242,7 +256,7 @@ Contains
     If ( fmx <= 0d0 ) Then
        ! shortest wavelength of 20 cells, finite-depth dispersion (same relation as the components)
        kg = 2d0*pi_/(20d0*Max(dx, 1d-300))
-       fmx = Merge( Sqrt(wv_g*kg*Tanh(kg*wv_d))/(2d0*pi_), Huge(1d0), dx > 0d0 )
+       fmx = Merge( (Sqrt(wv_g*kg*Tanh(kg*wv_d)) + kg*wv_ubar)/(2d0*pi_), Huge(1d0), dx > 0d0 )
     End If
     Do i = 1, m/2-1
        fr = i/(m*dts)
@@ -271,7 +285,7 @@ Contains
        If ( amp(i) < lo ) Cycle
        j = j + 1
        wv_w(j)  = 2d0*pi_*i/(m*dts)
-       wv_k(j)  = wave_number(wv_w(j), wv_d, wv_g)
+       wv_k(j)  = wave_number(wv_w(j), wv_d, wv_g, wv_ubar)
        wv_a(j)  = amp(i)
        wv_ph(j) = wv_w(j)*t0 - phs(i)
     End Do
@@ -440,8 +454,8 @@ Contains
        ! cosh(k ye)/sinh(kd) and sinh(k ye)/sinh(kd) without overflow for large kd
        ch = ratio_cosh(wv_k(i)*ye, kd)/Tanh(kd)
        sh = ratio_sinh(wv_k(i)*ye, kd)/Tanh(kd)
-       u = u + wv_a(i)*wv_w(i)*ch*Cos(th)
-       v = v + wv_a(i)*wv_w(i)*sh*Sin(th)
+       u = u + wv_a(i)*(wv_w(i) - wv_k(i)*wv_ubar)*ch*Cos(th)
+       v = v + wv_a(i)*(wv_w(i) - wv_k(i)*wv_ubar)*sh*Sin(th)
     End Do
 
   End Subroutine wave_vel_raw

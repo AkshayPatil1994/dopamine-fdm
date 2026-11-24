@@ -32,6 +32,22 @@ Program verify_waves
   End If
   Deallocate( wv_a, wv_k, wv_w, wv_ph, wv_in_u, wv_in_v, wv_in_m, wv_in_mv )
 
+  ! ---- linear wave on a following and an opposing uniform current: (omega - k U)^2 = g k tanh(kd), u amplitude a (omega - k U) coth(kd)
+  current_type = 1
+  Do j = 1, 2
+     current_U = Merge(0.3d0, -0.2d0, j == 1)
+     Call wave_init
+     res_k = (wv_w(1) - wv_k(1)*current_U)**2/(g*wv_k(1)*Tanh(wv_k(1)*d)) - 1d0
+     Call wave_vel_raw(0d0, d, 0d0, u, v)
+     Write(*,'(A,F6.2,2ES12.4)') 'current: U, dispersion residual, u/analytic - 1 =', current_U, res_k, &
+          u/(wv_a(1)*(wv_w(1) - wv_k(1)*current_U)/Tanh(wv_k(1)*d)*Cos(wv_ph(1))) - 1d0
+     If ( Abs(res_k) > 1d-12 .Or. Abs(u/(wv_a(1)*(wv_w(1) - wv_k(1)*current_U)/Tanh(wv_k(1)*d)*Cos(wv_ph(1))) - 1d0) > 1d-12 ) Then
+        Write(*,*) 'FAIL Doppler dispersion';  nfail = nfail + 1
+     End If
+     Deallocate( wv_a, wv_k, wv_w, wv_ph, wv_in_u, wv_in_v, wv_in_m, wv_in_mv )
+  End Do
+  current_type = 0;  current_U = 0d0
+
   ! ---- stream function, H/d = 0.4
   wave_type = 2;  wave_height = 0.2d0;  wave_period = 2.2d0;  wave_sf_n = 20;  wave_current_mode = 1
   Call wave_init
