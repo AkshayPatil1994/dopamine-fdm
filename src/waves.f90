@@ -4,10 +4,10 @@
 !  wave_gamma) as wave_nfreq linear components with seeded random phases, finite-depth dispersion and Wheeler
 !  stretching; 4 an elevation record eta(t) (wave_series_file) FFT-decomposed into linear components
 !  with finite-depth dispersion and Wheeler stretching, the record time being the simulation time. A mean
-!  current (current_type) adds to the water velocity. Above the surface the water velocity is undefined;
-!  the air carries the uniform return flow that zeroes the inlet flux (closed flume): u_air = -Q/(Ly - d - eta), Q
-!  the water column's volume flux. Setup runs on every rank from the same inputs and
-!  seed, so no communication is needed.
+!  current (current_type) adds to the water velocity as a throughflow. Above the surface the water velocity is
+!  undefined; the air carries the uniform return flow of the wave alone, u_air = -Q/(Ly - d - eta), Q the wave
+!  volume flux of the water column, so the inlet flux is zero without a current and the current flux with one.
+!  Setup runs on every rank from the same inputs and seed, so no communication is needed.
 Module waves
 
   Use iso_fortran_env, Only : Int32, Int64
