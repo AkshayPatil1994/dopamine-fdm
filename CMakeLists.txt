@@ -981,6 +981,10 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME vof_current_flume
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/regression/vof_current_flume/check_current.py
                 --exe $<TARGET_FILE:dopamine> --mpirun ${TEST_MPIRUN})
+    # Wave on a following uniform current: Doppler-shifted wave number and gauge amplitudes
+    add_test(NAME vof_wave_current
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/regression/vof_wave_current/check_doppler.py
+                --exe $<TARGET_FILE:dopamine> --mpirun ${TEST_MPIRUN})
     # Elevation-record wave inlet (wave_type 4): FFT reconstruction error, packet arrival and amplitude at the gauges
     add_test(NAME vof_wave_series
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/regression/vof_wave_series/check_series.py
