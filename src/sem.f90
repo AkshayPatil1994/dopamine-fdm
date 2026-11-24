@@ -524,7 +524,7 @@ Contains
        End If
        Close(unit_in)
        Do jy = 1, n1
-          prof_U(jy) = Sum(frame_U(jy,:)) / Real(n2,8)
+          prof_U(jy) = Sum(frame_U(jy,1:n2_unique)) / Real(n2_unique,8)
           prof_U_fl(jy) = Sum(frame_U(jy,1:n2_unique)) / Real(n2_unique,8)
        End Do
        Deallocate(frame_U)
