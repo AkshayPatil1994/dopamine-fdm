@@ -235,9 +235,9 @@ Contains
   !> Equilibrium wall model for IBM ghost cells
   Subroutine compute_ibm_wall_model(U_, V_, W_)
 
-    Use ibm, Only : ghost_u_idx, ghost_u_ref, n_ghost_u, ghost_u_nrm, ghost_u_yref, ghost_u_objid, &
-                    ghost_v_idx, ghost_v_ref, n_ghost_v, ghost_v_nrm, ghost_v_yref, ghost_v_objid, &
-                    ghost_w_idx, ghost_w_ref, n_ghost_w, ghost_w_nrm, ghost_w_yref, ghost_w_objid, &
+    Use ibm, Only : ghost_u_idx, ghost_u_ref, n_ghost_u, ghost_u_nrm, ghost_u_yref, ghost_u_objid, ghost_u_dGB, ghost_u_dGI, &
+                    ghost_v_idx, ghost_v_ref, n_ghost_v, ghost_v_nrm, ghost_v_yref, ghost_v_objid, ghost_v_dGB, ghost_v_dGI, &
+                    ghost_w_idx, ghost_w_ref, n_ghost_w, ghost_w_nrm, ghost_w_yref, ghost_w_objid, ghost_w_dGB, ghost_w_dGI, &
                     U_wall, V_wall, W_wall, Uext, Vext, Wext, ibm_fill_ext_uvw, ext_fz_lo
 
     Real(Int64), Dimension(nx,  nyg, nzg), Intent(InOut) :: U_
@@ -253,6 +253,7 @@ Contains
     Real   (Int64) :: u_I_eqwm
     Real   (Int64) :: yplus, uplus_img, duplus_img
     Real   (Int64) :: nx_, ny_, nz_       ! unit inward wall normal
+    Real   (Int64) :: r_gi                ! ghost-to-wall over ghost-to-image distance
 
     If ( ibm_method == 1 ) Return   ! staircase method: the wall stress comes from ibm_stress
 
@@ -261,7 +262,7 @@ Contains
     kwmin = ext_fz_lo
 
     !--- EQWM for U ghost cells ---
-    !$acc parallel loop present(U_,V_,W_,Uext,Vext,Wext,ghost_u_idx,ghost_u_ref,ghost_u_nrm,ghost_u_yref,ghost_u_dGB,ghost_u_objid,ibm_z0)
+    !$acc parallel loop present(U_,V_,W_,Uext,Vext,Wext,ghost_u_idx,ghost_u_ref,ghost_u_nrm,ghost_u_yref,ghost_u_dGB,ghost_u_dGI,ghost_u_objid,ibm_z0)
     Do n = 1, n_ghost_u
        i  = ghost_u_idx(1,n);  j  = ghost_u_idx(2,n);  k  = ghost_u_idx(3,n)
        ir = ghost_u_ref(1,n);  jr = ghost_u_ref(2,n);  kr = ghost_u_ref(3,n)
@@ -288,18 +289,20 @@ Contains
        ! using nu only (excluding nu_t avoids SGS contamination of the wall-law).
        If ( ibm_z0(oid) > 0d0 ) Then
           Call solve_u_tau_rough(u_ref, y_ref, ibm_z0(oid), u_tau)
-          Call rough_uplus( Min(ghost_u_dGB(n), y_ref), ibm_z0(oid), uplus_img )
+          Call rough_uplus( Min(ghost_u_dGI(n)-ghost_u_dGB(n), y_ref), ibm_z0(oid), uplus_img )
        Else
           Call solve_u_tau_reichardt(u_ref, y_ref, nu, u_tau)
-          yplus = Min(ghost_u_dGB(n), y_ref) * u_tau / nu
+          yplus = Min(ghost_u_dGI(n)-ghost_u_dGB(n), y_ref) * u_tau / nu
           Call reichardt_uplus(yplus, uplus_img, duplus_img)
        End If
        ! EQWM image-point capping at y_ref
        u_I_eqwm = u_tau * uplus_img
+       r_gi = ghost_u_dGB(n) / ghost_u_dGI(n)
 
-       ! Mirror formula: U_G = 2*U_wall - U_I_eqwm (r = 0.5 always).
+       ! Two-point reconstruction U_G = (U_wall - r*U_I)/(1-r), r = dGB/dGI (the image sits dGI-dGB from the wall,
+       ! not dGB, once dGI is clamped to n_image_layers*dymin); r = 0.5 is the plain mirror 2*U_wall - U_I
        If ( u_tan > 1d-14 ) Then
-          U_(i, j, k) = 2d0*U_wall - uI_tx * u_I_eqwm / u_tan
+          U_(i, j, k) = ( U_wall - r_gi*uI_tx * u_I_eqwm / u_tan ) / (1d0 - r_gi)
        Else
           U_(i, j, k) = U_wall
        End If
@@ -307,7 +310,7 @@ Contains
     !$acc end parallel loop
 
     !--- EQWM for V ghost cells ---
-    !$acc parallel loop present(U_,V_,W_,Uext,Vext,Wext,ghost_v_idx,ghost_v_ref,ghost_v_nrm,ghost_v_yref,ghost_v_dGB,ghost_v_objid,ibm_z0)
+    !$acc parallel loop present(U_,V_,W_,Uext,Vext,Wext,ghost_v_idx,ghost_v_ref,ghost_v_nrm,ghost_v_yref,ghost_v_dGB,ghost_v_dGI,ghost_v_objid,ibm_z0)
     Do n = 1, n_ghost_v
        i  = ghost_v_idx(1,n);  j  = ghost_v_idx(2,n);  k  = ghost_v_idx(3,n)
        ir = ghost_v_ref(1,n);  jr = ghost_v_ref(2,n);  kr = ghost_v_ref(3,n)
@@ -329,16 +332,17 @@ Contains
 
        If ( ibm_z0(oid) > 0d0 ) Then
           Call solve_u_tau_rough(u_ref, y_ref, ibm_z0(oid), u_tau)
-          Call rough_uplus( Min(ghost_v_dGB(n), y_ref), ibm_z0(oid), uplus_img )
+          Call rough_uplus( Min(ghost_v_dGI(n)-ghost_v_dGB(n), y_ref), ibm_z0(oid), uplus_img )
        Else
           Call solve_u_tau_reichardt(u_ref, y_ref, nu, u_tau)
-          yplus = Min(ghost_v_dGB(n), y_ref) * u_tau / nu
+          yplus = Min(ghost_v_dGI(n)-ghost_v_dGB(n), y_ref) * u_tau / nu
           Call reichardt_uplus(yplus, uplus_img, duplus_img)
        End If
        u_I_eqwm = u_tau * uplus_img
+       r_gi = ghost_v_dGB(n) / ghost_v_dGI(n)
 
        If ( u_tan > 1d-14 ) Then
-          V_(i, j, k) = 2d0*V_wall - uI_ty * u_I_eqwm / u_tan
+          V_(i, j, k) = ( V_wall - r_gi*uI_ty * u_I_eqwm / u_tan ) / (1d0 - r_gi)
        Else
           V_(i, j, k) = V_wall
        End If
@@ -346,7 +350,7 @@ Contains
     !$acc end parallel loop
 
     !--- EQWM for W ghost cells ---
-    !$acc parallel loop present(U_,V_,W_,Uext,Vext,Wext,ghost_w_idx,ghost_w_ref,ghost_w_nrm,ghost_w_yref,ghost_w_dGB,ghost_w_objid,ibm_z0)
+    !$acc parallel loop present(U_,V_,W_,Uext,Vext,Wext,ghost_w_idx,ghost_w_ref,ghost_w_nrm,ghost_w_yref,ghost_w_dGB,ghost_w_dGI,ghost_w_objid,ibm_z0)
     Do n = 1, n_ghost_w
        i  = ghost_w_idx(1,n);  j  = ghost_w_idx(2,n);  k  = ghost_w_idx(3,n)
        ir = ghost_w_ref(1,n);  jr = ghost_w_ref(2,n);  kr = ghost_w_ref(3,n)
@@ -368,16 +372,17 @@ Contains
 
        If ( ibm_z0(oid) > 0d0 ) Then
           Call solve_u_tau_rough(u_ref, y_ref, ibm_z0(oid), u_tau)
-          Call rough_uplus( Min(ghost_w_dGB(n), y_ref), ibm_z0(oid), uplus_img )
+          Call rough_uplus( Min(ghost_w_dGI(n)-ghost_w_dGB(n), y_ref), ibm_z0(oid), uplus_img )
        Else
           Call solve_u_tau_reichardt(u_ref, y_ref, nu, u_tau)
-          yplus = Min(ghost_w_dGB(n), y_ref) * u_tau / nu
+          yplus = Min(ghost_w_dGI(n)-ghost_w_dGB(n), y_ref) * u_tau / nu
           Call reichardt_uplus(yplus, uplus_img, duplus_img)
        End If
        u_I_eqwm = u_tau * uplus_img
+       r_gi = ghost_w_dGB(n) / ghost_w_dGI(n)
 
        If ( u_tan > 1d-14 ) Then
-          W_(i, j, k) = 2d0*W_wall - uI_tz * u_I_eqwm / u_tan
+          W_(i, j, k) = ( W_wall - r_gi*uI_tz * u_I_eqwm / u_tan ) / (1d0 - r_gi)
        Else
           W_(i, j, k) = W_wall
        End If
