@@ -272,7 +272,7 @@ Contains
 		Integer(Int32) :: ii, jj, kk
 		Real   (Int64) :: y_c, y_wall, y_plus, U_base
 		Real   (Int64) :: u_tau, noise_frac
-		Real   (Int64) :: rnd   ! white-noise scratch (Random_number, not GNU rand(), for compiler portability)
+		Real   (Int64) :: rnd   ! white-noise scratch (hrand: hash of the global point index, independent of the rank layout)
 
 		! Log-law constants (must match wallmodel.f90)
 		Real(Int64), Parameter :: kappa_ic = 0.41d0
@@ -675,7 +675,7 @@ Contains
 		Do kk = 1, nzg
 			Do jj = 2, nyg_global-1
 				Do ii = 1, nx
-					Call Random_number(rnd)
+					rnd = hrand(i1_global(myid)+ii-1, jj, kg1_global(myid)+kk-1, 1)
 					U(ii,jj,kk) = U(ii,jj,kk) + &
 						noise_frac * Utarget * 2d0*(rnd-0.5d0)
 				End Do
@@ -697,7 +697,7 @@ Contains
 		Do kk = 1, nzg
 			Do jj = 1, ny_global
 				Do ii = 1, nxg
-					Call Random_number(rnd)
+					rnd = hrand(ig1_global(myid)+ii-1, jj, kg1_global(myid)+kk-1, 2)
 					V(ii,jj,kk) = noise_frac * Utarget * 2d0*(rnd-0.5d0)
 				End Do
 			End Do
@@ -708,7 +708,7 @@ Contains
 		Do kk = 1, nz
 			Do jj = 1, nyg_global
 				Do ii = 1, nxg
-					Call Random_number(rnd)
+					rnd = hrand(ig1_global(myid)+ii-1, jj, k1_global(myid)+kk-1, 3)
 					W(ii,jj,kk) = noise_frac * Utarget * 2d0*(rnd-0.5d0)
 				End Do
 			End Do
@@ -728,5 +728,21 @@ Contains
 		End If
 
 	End Subroutine generateIC
+
+
+	! Uniform (0,1) number from the global point index and component: the noise does not depend on the rank layout
+	Real(Int64) Function hrand(i, j, k, c)
+
+		Integer(Int32), Intent(In) :: i, j, k, c
+		Integer(Int64) :: z
+
+		z = Int(i,Int64) + 4096_Int64*( Int(j,Int64) + 4096_Int64*( Int(k,Int64) + 4096_Int64*Int(c,Int64) ) ) + &
+		    7919_Int64*Int(ic_seed,Int64)
+		z = Ieor(z, Ishft(z, -16)) * 73244475_Int64
+		z = Ieor(z, Ishft(z, -16)) * 73244475_Int64
+		z = Ieor(z, Ishft(z, -16))
+		hrand = ( Real(Iand(z, 16777215_Int64), Int64) + 0.5d0 ) / 16777216d0
+
+	End Function hrand
 
 End Module genGridAndIC
