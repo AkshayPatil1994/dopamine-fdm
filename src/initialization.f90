@@ -872,8 +872,8 @@ Contains
     Real   (Int64) :: y_c, y0, a_ref, Rouse_Z, u_tau_ic
     Real   (Int64), Parameter :: kappa_sc = 0.41d0
 
-    ! Bottom wall y-position (ghost cell boundary)
-    y0 = yg(1)
+    ! Bottom wall y-position
+    y0 = y_global(1)
 
     Select Case (C_ic_type)
 
@@ -953,7 +953,7 @@ Contains
     Integer(Int32) :: jj
     Real   (Int64) :: y0
 
-    y0 = yg(1)
+    y0 = y_global(1)
 
     Select Case (T_ic_type)
 
