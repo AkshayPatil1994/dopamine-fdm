@@ -14,7 +14,7 @@ Module global
   ! Declarations
 
   ! step number
-  Integer(Int32) :: istep, rk_step
+  Integer(Int32) :: istep = 0, rk_step = 0
   Real   (Int64) :: time1, time2, time_wall_start
 
   ! constants
