@@ -221,8 +221,9 @@ Contains
           ! smoothed Heaviside of the signed vertical distance (interface normal distance ~
           ! dy/sqrt(1+eta_x^2)), width vof_smooth_w cells
           px = 0.5d0*(x0 + x1);  py = 0.5d0*(y0 + y1);  pz = y1 - y0
-          qx = vof_level + vof_wave_amp*Cos(2d0*pi_*px/vof_wave_lambda)
+          qx = vof_level + wave_surface(px)
           qy = -vof_wave_amp*(2d0*pi_/vof_wave_lambda)*Sin(2d0*pi_*px/vof_wave_lambda)
+          If ( vof_wave_stokes == 1 ) qy = qy - vof_wave_amp**2*(2d0*pi_/vof_wave_lambda)**2*Sin(4d0*pi_*px/vof_wave_lambda)
           qz = (qx - py)/Sqrt(1d0 + qy*qy)/(vof_smooth_w*pz)
           If ( qz <= -1d0 ) Then
              c = 0d0
