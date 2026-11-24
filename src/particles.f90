@@ -814,9 +814,12 @@ Contains
 
     e_rest = Min(1d0, tau_p_stokes/particle_ibm_tau_crit)
     vn = p_u(i)*gx + p_v(i)*gy + p_w(i)*gz
-    p_u(i) = p_u(i) - (1d0+e_rest)*vn*gx
-    p_v(i) = p_v(i) - (1d0+e_rest)*vn*gy
-    p_w(i) = p_w(i) - (1d0+e_rest)*vn*gz
+    ! only a velocity heading into the body is reflected (gx,gy,gz point out of it)
+    If ( vn < 0d0 ) Then
+       p_u(i) = p_u(i) - (1d0+e_rest)*vn*gx
+       p_v(i) = p_v(i) - (1d0+e_rest)*vn*gy
+       p_w(i) = p_w(i) - (1d0+e_rest)*vn*gz
+    End If
 
   End Function apply_ibm_collision
 
