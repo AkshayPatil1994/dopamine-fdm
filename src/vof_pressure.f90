@@ -435,7 +435,11 @@ Contains
           End If
        End If
        F(:,:,1) = F(:,:,nzg-2);  F(:,:,nzg-1) = F(:,:,2);  F(:,:,nzg) = F(:,:,3)
-       F(:,1,:) = F(:,2,:);  F(:,nyg,:) = F(:,nyg-1,:)
+       If ( y_bc_type == 0 ) Then
+          F(:,1,:) = F(:,nyg-2,:);  F(:,nyg-1,:) = F(:,2,:);  F(:,nyg,:) = F(:,3,:)
+       Else
+          F(:,1,:) = F(:,2,:);  F(:,nyg,:) = F(:,nyg-1,:)
+       End If
        !$acc end kernels
        Return
     End If
