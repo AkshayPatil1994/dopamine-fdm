@@ -180,6 +180,24 @@ Suspended-sediment passive scalar with Soulsby (1997) settling. Omit to disable.
 | `C_ic_type` | `0` | Initial C: `0` uniform `C_ref`, `1` Rouse, `2` linear ramp `C_ref`→0, `3` slab. |
 | `C_ic_height` | `0.0` | Slab height [m] (`C_ic_type=3`). |
 
+## MORPHO
+
+Erodible bed (work in progress: the bed is frozen so far; with `sediment_flag = 1` the suspended sediment settles onto it and is picked up from it, but the bed height does not change yet). Omit to disable. Needs the staircase IBM with its wall model (`ibm_input_mode >= 1`, `ibm_method = 1`, `ibm_wall_model_flag = 1`); the bed replaces `ibm_sdf_file`.
+
+| Parameter | Default | Meaning / how to use |
+|---|---|---|
+| `morpho_flag` | `0` | `1` enable: the bed height `h(x,z)` is the geometry; a cell is solid if its centre lies below `h`. |
+| `morph_init_type` | `0` | Initial bed: `0` flat at `morph_h0`, `1` periodic Gaussian bump, `2` step in x of height `morph_bump_h` at `morph_bump_x0`. |
+| `morph_ustar_fixed` | `0.0` | `>0` uniform friction velocity [m/s] replacing the wall-model bed stress in the pickup (tests; the quiescent-column check of the entrainment law). |
+| `morph_h0` | `0.0` | Flat bed height [m]. |
+| `morph_bump_h, morph_bump_x0, morph_bump_z0, morph_bump_sx, morph_bump_sz` | `0, 0, 0, 1, 1` | Gaussian bump height, centre and standard deviations [m]. |
+| `morph_write_sdf` | `0` | `1` write the bed signed distance as `morph_SDF` in the `ibm_sdf_file` layout (reusable by a run without `&MORPHO`). |
+| `morph_refresh_every` | `0` | `>0` rebuild the bed-derived geometry data (`phi`, face masks, hybrid-advection betas, SGS band) every N steps; the cost is printed at the end of the run. Used to test the rebuild before the bed evolves. |
+
+With `sediment_flag = 1` the faces of the bed carry no scalar flux except the exchange with it: pickup `E = ws E_s(u*)` into the first fluid cell (Garcia and Parker 1991, `E_s` from the bed friction velocity; particle Reynolds number `Rp` from `d_s`, `rho_s`, `rho_f`, `nu`) and settling `ws C` out of it. The exchange of every step is accumulated per column (`bed_exch`, same RK weights as the scalar) and `morph_budget.dat` (every `nmonitor` steps: step, t, suspended volume, bed gain, their sum, conserved to round-off) reports the closure. The bed must lie above the first cell centre everywhere (the domain floor stays buried).
+
+Each snapshot also writes `<snapshot>.bed`: `h`, `tau_x`, `tau_z` (kinematic bed shear stress of the wall model on the top face of each column, m²/s²) as a big-endian float64 array of shape (`nx+1`, 3, `nz-1`) in the global-x-with-ghost-columns SDF layout.
+
 ## BOUSSINESQ
 
 Temperature transport with buoyancy in the y-momentum equation (gravity along −y). Omit to disable.

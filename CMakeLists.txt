@@ -266,6 +266,7 @@ set(SRCS
     src/sgs_model.f90
     src/adv_hybrid.f90
     src/equations.f90
+    src/morpho_bed.f90
     src/ibm.f90
     src/scalar_transport.f90
     src/thermal_transport.f90
@@ -302,6 +303,7 @@ list(APPEND SRCS
     src/mom_recon.f90
     src/vof_mg.f90
     src/vof_pressure.f90
+    src/morpho_geometry.f90
     src/vof_state.f90
     src/vof_curv.f90
     src/monitor.f90
@@ -444,6 +446,7 @@ add_executable(dopamine-ESEM
     src/global.f90
     src/decomp.f90
     src/halo_pad.f90
+    src/morpho_bed.f90
     src/sem.f90
     src/particles.f90
     src/hit.f90
@@ -507,6 +510,8 @@ add_test(NAME vof_advect_prescribed COMMAND $<TARGET_FILE:test_vof_advect>)
 #   uavpath_small  same, disk following a path across the seam with the tilt filter
 #   ibm_small      LES channel + ghost-cell IBM sphere (synthetic SDF_in, 34x17x34) straddling the rank seam
 #   ibm_wm_small   ibm_small with the IBM wall model on (ibm_wall_model_flag=1)
+#   morph_bed_small ibm_stair_small with the bed built in the solver from a &MORPHO Gaussian bump (no SDF file)
+#   morph_sed_small morph_bed_small + suspended sediment exchanging with the bed (settling, Garcia-Parker pickup)
 #   rsb_small      chan_les_small + Reynolds-stress-budget statistics (stats/rsb_*.bin compared too)
 #   tavg_small     bouss_small + on-the-fly time-averaged statistics incl. T (fields/tavg.20 compared too)
 #   chunk_small    bouss_small + chunked_snapshot box across the rank seams (fields/*Block.20 compared too)
@@ -542,7 +547,7 @@ exec \"$real\" $os \"$@\"
     file(CHMOD "${TEST_MPIRUN}" PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE)
 endif()
 if(Python3_Interpreter_FOUND)
-    foreach(case tgv_small chan_small chan_les_small chan_les_amd_small bouss_amd_small ibm_amd_small duct_small zwall_small sem_small sem_inflow_small sed_small bouss_small uav_small uavpath_small ibm_small ibm_wm_small ibm_stair_small ibm_stair_pressure_small adv_hybrid_small adv_hybrid3_small ibm_pressure1_small rsb_small tavg_small chunk_small hit_small)
+    foreach(case tgv_small chan_small chan_les_small chan_les_amd_small bouss_amd_small ibm_amd_small duct_small zwall_small sem_small sem_inflow_small sed_small bouss_small uav_small uavpath_small ibm_small ibm_wm_small ibm_stair_small ibm_stair_pressure_small morph_bed_small morph_sed_small adv_hybrid_small adv_hybrid3_small ibm_pressure1_small rsb_small tavg_small chunk_small hit_small)
         set(_case_dir ${CMAKE_CURRENT_SOURCE_DIR}/tests/regression/${case})
         set(_cmp ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/regression/compare_monitor.py
                  --case-dir ${_case_dir} --mpirun ${TEST_MPIRUN} --fields --field-tol 1e-8)
@@ -702,6 +707,20 @@ if(Python3_Interpreter_FOUND)
             set_tests_properties(ibm_small_ghost_counts_np1_vs_${_lay} PROPERTIES
                 ENVIRONMENT "LD_LIBRARY_PATH=${TEST_LD_LIBRARY_PATH}:$ENV{LD_LIBRARY_PATH}")
         endif()
+    endforeach()
+
+    # Erodible bed: the in-solver bed equals the SDF-file route and has the height-field column structure
+    foreach(_np 1 ${TEST_PARITY_NPROCS})
+        add_test(NAME morph_bed_small_sdf_np${_np}
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/regression/morph_bed_small/check_sdf.py
+                    --case-dir ${CMAKE_CURRENT_SOURCE_DIR}/tests/regression/morph_bed_small --exe $<TARGET_FILE:dopamine>
+                    --mpirun ${TEST_MPIRUN} --np ${_np})
+    endforeach()
+    foreach(_np 1 2)
+        add_test(NAME morph_rouse_small_np${_np}
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/regression/morph_rouse_small/check_rouse.py
+                    --case-dir ${CMAKE_CURRENT_SOURCE_DIR}/tests/regression/morph_rouse_small --exe $<TARGET_FILE:dopamine>
+                    --mpirun ${TEST_MPIRUN} --np ${_np})
     endforeach()
 
     # Two-fluid / VOF cases (tests/regression/vof_check.py): volume conservation, boundedness, shape error against the stored

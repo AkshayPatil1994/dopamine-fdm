@@ -25,6 +25,10 @@ Contains
     Real(Int64), Allocatable :: sd(:,:,:), sp(:,:,:), sn(:,:,:)
     Integer(Int32) :: i, j, k, a, b, c, E
 
+    If ( Allocated(adv_bu) ) Then
+       !$acc exit data delete(adv_bu,adv_bv,adv_bw,Up,Vp,Wp)
+       Deallocate( adv_bu, adv_bv, adv_bw, Up, Vp, Wp )
+    End If
     Allocate( Up(1-EA:nx+EA,nyg,1-EA:nzg+EA), Vp(1-EA:nxg+EA,ny,1-EA:nzg+EA), Wp(1-EA:nxg+EA,nyg,1-EA:nz+EA) )
     Allocate( adv_bu(nx,nyg,nzg), adv_bv(nxg,ny,nzg), adv_bw(nxg,nyg,nz) )
     Up = 0d0;  Vp = 0d0;  Wp = 0d0

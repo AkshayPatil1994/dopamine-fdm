@@ -498,6 +498,20 @@ Module global
   Real   (Int64) :: C_ic_height   = 0d0     ! slab height for C_ic_type==3 [m]
   !$acc declare create(grav)
 
+  ! Erodible bed (&MORPHO). morpho_flag 0=off, 1=on (staircase IBM, bed height h(x,z) is the state);
+  ! morph_init_type 0=flat, 1=Gaussian bump, 2=step in x
+  Integer(Int32) :: morpho_flag     = 0
+  Integer(Int32) :: morph_init_type = 0
+  Integer(Int32) :: morph_write_sdf = 0
+  Integer(Int32) :: morph_refresh_every = 0   ! >0: rebuild the geometry data from the bed every N steps
+  Real   (Int64) :: morph_ustar_fixed = 0d0   ! >0: uniform friction velocity [m/s] replacing the wall-model bed stress
+  Real   (Int64) :: morph_h0        = 0d0
+  Real   (Int64) :: morph_bump_h    = 0d0
+  Real   (Int64) :: morph_bump_x0   = 0d0
+  Real   (Int64) :: morph_bump_z0   = 0d0
+  Real   (Int64) :: morph_bump_sx   = 1d0
+  Real   (Int64) :: morph_bump_sz   = 1d0
+
   ! Scalar concentration field (cell-centred: nxg x nyg x nzg)
   Real(Int64), Allocatable, Dimension(:,:,:) :: Cscal, Cscal_o
   Real(Int64), Allocatable, Dimension(:,:,:) :: Fcs1, Fcs2, Fcs3  ! RK3 stage RHS

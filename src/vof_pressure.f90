@@ -203,7 +203,7 @@ Contains
     Allocate( pp(-1:nxg+2,nyg,-1:nzg+2) )
     Call pad_field(phi, nxg, nyg, nzg, .False., .False., 2, pp)
 
-    Allocate( vp_mu(nx,nyg,nzg), vp_mv(nxg,ny,nzg), vp_mw(nxg,nyg,nz) )
+    If ( .Not. Allocated(vp_mu) ) Allocate( vp_mu(nx,nyg,nzg), vp_mv(nxg,ny,nzg), vp_mw(nxg,nyg,nz) )
     vp_mu = 1d0;  vp_mv = 1d0;  vp_mw = 1d0
     Do k = 1, nzg
        Do j = 1, nyg

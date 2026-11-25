@@ -11,7 +11,8 @@ Module time_integration
   Use wallmodel
   Use sgs_models
   Use ibm
-  Use ibm_stress,       Only : ibm_stress_update, nu_const, ibm_stair_forces, ovr_u, ovr_v, ovr_w
+  Use morpho_bed,       Only : bed_accumulate
+  Use ibm_stress,       Only : ibm_stress_update, bed_stress_extract, nu_const, ibm_stair_forces, ovr_u, ovr_v, ovr_w
   Use vof_pressure,     Only : vp_project_staircase, vp_mu, vp_mv, vp_mw
   Use scalar_transport,  Only : compute_rhs_scalar, apply_scalar_bc
   Use thermal_transport, Only : compute_rhs_temperature, apply_temperature_bc
@@ -95,6 +96,7 @@ Contains
 
     If ( .Not. ibm_stress_on ) Return
     Call ibm_stress_update(U, V, W, vp_mu, vp_mv, vp_mw, nu_const)
+    If ( morpho_flag >= 1 ) Call bed_stress_extract
 
   End Subroutine update_ibm_stress
 
@@ -234,7 +236,7 @@ Contains
     ! Scalar RHS from the same stage-start state (C, T, U,V,W) as the momentum RHS so the scalar RK3 sees
     ! consistent stage times; its update follows the velocity stage below
     If ( sediment_flag >= 1 .Or. boussinesq_flag >= 1 ) Call profiler_start(PROF_SCALAR)
-    If ( sediment_flag >= 1 ) Call compute_rhs_scalar(Cscal, U, V, W, Fcs1)
+    If ( sediment_flag >= 1 ) Call compute_rhs_scalar(Cscal, U, V, W, Fcs1, 1)
     If ( boussinesq_flag >= 1 ) Call compute_rhs_temperature(Tscal, U, V, W, Ft1)
     If ( trace_active() ) Then
        If ( sediment_flag   >= 1 ) Then
@@ -374,7 +376,7 @@ Contains
     ! Scalar RHS from the same stage-start state (C, T, U,V,W) as the momentum RHS so the scalar RK3 sees
     ! consistent stage times; its update follows the velocity stage below
     If ( sediment_flag >= 1 .Or. boussinesq_flag >= 1 ) Call profiler_start(PROF_SCALAR)
-    If ( sediment_flag >= 1 ) Call compute_rhs_scalar(Cscal, U, V, W, Fcs2)
+    If ( sediment_flag >= 1 ) Call compute_rhs_scalar(Cscal, U, V, W, Fcs2, 2)
     If ( boussinesq_flag >= 1 ) Call compute_rhs_temperature(Tscal, U, V, W, Ft2)
     If ( trace_active() ) Then
        If ( sediment_flag   >= 1 ) Then
@@ -506,7 +508,7 @@ Contains
     ! Scalar RHS from the same stage-start state (C, T, U,V,W) as the momentum RHS so the scalar RK3 sees
     ! consistent stage times; its update follows the velocity stage below
     If ( sediment_flag >= 1 .Or. boussinesq_flag >= 1 ) Call profiler_start(PROF_SCALAR)
-    If ( sediment_flag >= 1 ) Call compute_rhs_scalar(Cscal, U, V, W, Fcs3)
+    If ( sediment_flag >= 1 ) Call compute_rhs_scalar(Cscal, U, V, W, Fcs3, 3)
     If ( boussinesq_flag >= 1 ) Call compute_rhs_temperature(Tscal, U, V, W, Ft3)
     If ( trace_active() ) Then
        If ( sediment_flag   >= 1 ) Then
@@ -667,6 +669,7 @@ Contains
        !$acc end kernels
        Call apply_scalar_bc(Cscal)
        If ( ibm_input_mode >= 1 ) Call apply_ghost_cell_ibm_scalar_noflux(Cscal)
+       If ( morpho_flag >= 1 ) Call bed_accumulate(dt, rk_coef(3,1:3))
        Call trace_stage('s3_C')
        Call profiler_stop(PROF_SCALAR)
     End If

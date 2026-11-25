@@ -7,6 +7,7 @@ Module input_output
   Use genGridAndIC
   Use particles, Only : write_particle_restart, write_particle_snapshot
   Use time_stats, Only : write_tavg
+  Use morpho_bed, Only : write_bed
 
   Implicit None
 
@@ -62,6 +63,9 @@ Contains
 
     Namelist /SEDIMENT/ sediment_flag, d_s, rho_s, rho_f, Sc, Sc_t, C_ref, sed_bc_bot, &
                          C_ic_type, C_ic_height
+
+    Namelist /MORPHO/ morpho_flag, morph_init_type, morph_write_sdf, morph_refresh_every, morph_ustar_fixed, morph_h0, &
+                      morph_bump_h, morph_bump_x0, morph_bump_z0, morph_bump_sx, morph_bump_sz
 
     Namelist /BOUSSINESQ/ boussinesq_flag, beta_T, T_ref, Pr, Pr_t, &
                            T_bc_bot, T_bc_top, T_wall_bot, T_wall_top, &
@@ -203,6 +207,12 @@ Contains
           Write(*,'(A)') ' INFO: no &SEDIMENT found, scalar transport disabled'
        End If
 
+       If ( namelist_group_present(unit_in, 'MORPHO') ) Then
+          Rewind(unit_in)
+          Read(unit_in, nml=MORPHO,              iostat=ios)
+          If (ios /= 0) Call abort_input( 'ERROR: &MORPHO present but failed to parse (check variable names)' )
+       End If
+
        If ( namelist_group_present(unit_in, 'BOUSSINESQ') ) Then
           Rewind(unit_in)
           Read(unit_in, nml=BOUSSINESQ,          iostat=ios)
@@ -326,6 +336,9 @@ Contains
             Call abort_input( 'ERROR: ibm_pressure = 2 needs the staircase method (ibm_method = 1)' )
        If ( ibm_method == 1 .And. ibm_input_mode < 1 ) &
             Call abort_input( 'ERROR: ibm_method=1 needs an immersed body (ibm_input_mode >= 1)' )
+       If ( morpho_flag /= 0 .And. ( ibm_method /= 1 .Or. ibm_input_mode < 1 .Or. ibm_wall_model_flag /= 1 ) ) &
+            Call abort_input( 'ERROR: morpho_flag = 1 needs the staircase IBM with its wall model (ibm_input_mode >= 1, ' // &
+            'ibm_method = 1, ibm_wall_model_flag = 1)' )
 #ifdef GPU_POISSON
        If ( pcg_precond < 1 .And. vof_flow >= 1 ) &
             Call abort_input( 'ERROR: the two-fluid solver in a GPU build needs the multigrid preconditioner (pcg_precond = 1)' )
@@ -727,6 +740,17 @@ Contains
     Call Mpi_bcast ( wm_filter_Tf_fac,     1, MPI_real8,     0, MPI_COMM_WORLD, ierr )
 
     Call Mpi_bcast ( sediment_flag,        1, MPI_integer,   0, MPI_COMM_WORLD, ierr )
+    Call Mpi_bcast ( morpho_flag,          1, MPI_integer,   0, MPI_COMM_WORLD, ierr )
+    Call Mpi_bcast ( morph_init_type,      1, MPI_integer,   0, MPI_COMM_WORLD, ierr )
+    Call Mpi_bcast ( morph_refresh_every,  1, MPI_integer,   0, MPI_COMM_WORLD, ierr )
+    Call Mpi_bcast ( morph_write_sdf,      1, MPI_integer,   0, MPI_COMM_WORLD, ierr )
+    Call Mpi_bcast ( morph_ustar_fixed,    1, MPI_real8,     0, MPI_COMM_WORLD, ierr )
+    Call Mpi_bcast ( morph_h0,             1, MPI_real8,     0, MPI_COMM_WORLD, ierr )
+    Call Mpi_bcast ( morph_bump_h,         1, MPI_real8,     0, MPI_COMM_WORLD, ierr )
+    Call Mpi_bcast ( morph_bump_x0,        1, MPI_real8,     0, MPI_COMM_WORLD, ierr )
+    Call Mpi_bcast ( morph_bump_z0,        1, MPI_real8,     0, MPI_COMM_WORLD, ierr )
+    Call Mpi_bcast ( morph_bump_sx,        1, MPI_real8,     0, MPI_COMM_WORLD, ierr )
+    Call Mpi_bcast ( morph_bump_sz,        1, MPI_real8,     0, MPI_COMM_WORLD, ierr )
     Call Mpi_bcast ( sed_bc_bot,           1, MPI_integer,   0, MPI_COMM_WORLD, ierr )
     Call Mpi_bcast ( d_s,                  1, MPI_real8,     0, MPI_COMM_WORLD, ierr )
     Call Mpi_bcast ( rho_s,                1, MPI_real8,     0, MPI_COMM_WORLD, ierr )
@@ -1927,6 +1951,7 @@ Contains
        End If
 
        Call write_wm_filter_state(Trim(Adjustl(fname)))
+       Call write_bed(Trim(Adjustl(fname)))
 
        End If
 

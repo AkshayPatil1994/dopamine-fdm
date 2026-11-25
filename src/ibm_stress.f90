@@ -7,6 +7,7 @@ Module ibm_stress
   Use ieee_arithmetic, Only : ieee_value, ieee_quiet_nan
   Use wallmodel, Only : solve_u_tau_reichardt, solve_u_tau_rough
   Use ibm, Only : dup_cell_flags
+  Use morpho_bed, Only : bed_tx, bed_tz
 
   Implicit None
 
@@ -112,8 +113,15 @@ Contains
     Real(Int64), Intent(In) :: U(nx,nyg,nzg), V(nxg,ny,nzg), W(nxg,nyg,nz)
     Real(Int64), Intent(In) :: mu(nx,nyg,nzg), mv(nxg,ny,nzg), mw(nxg,nyg,nz), nu_cell(nxg,nyg,nzg)
 
-    Integer(Int32) :: i, j, k
+    Integer(Int32) :: i, j, k, i0, k0
     Real(Int64) :: nul, ua, ub
+
+    ! the bed stress of a column averages the faces on both sides, so the faces of the neighbour rank's halo
+    ! (U at i = 1, W at k = 1) are needed there
+    i0 = 2;  k0 = 2
+    If ( morpho_flag >= 1 ) Then
+       i0 = 1;  k0 = 1
+    End If
 
     !$acc kernels present(ovr_u,ovr_v,ovr_w)
     ovr_u = ovr_none;  ovr_v = ovr_none;  ovr_w = ovr_none
@@ -122,7 +130,7 @@ Contains
     !$acc parallel loop collapse(3) private(nul,ua,ub) present(U,V,W,mu,mv,mw,nu_cell,ovr_u,phi,ibm_obj_id,y,yg,z,zg)
     Do k = 2, nzg-1
        Do j = 2, nyg-1
-          Do i = 2, nx-1
+          Do i = i0, nx-1
              If ( mu(i,j,k) < 0.5d0 ) Cycle
              nul = Min(nu_cell(i,j,k), nu_cell(i+1,j,k))
              If ( nul <= 0d0 ) Cycle
@@ -164,7 +172,7 @@ Contains
     End Do
 
     !$acc parallel loop collapse(3) private(nul,ua,ub) present(U,V,W,mu,mv,mw,nu_cell,ovr_w,phi,ibm_obj_id,x,xg,y,yg)
-    Do k = 2, nz-1
+    Do k = k0, nz-1
        Do j = 2, nyg-1
           Do i = 2, nxg-1
              If ( mw(i,j,k) < 0.5d0 ) Cycle
@@ -186,6 +194,46 @@ Contains
     End Do
 
   End Subroutine ibm_stress_update
+
+
+  !> Bed shear stress per cell column (morpho_flag >= 1): the wall-model flux on the faces just above the top
+  !  solid cell, averaged over the two faces of the column (x: faces i-1, i; z: k-1, k) that carry one
+  Subroutine bed_stress_extract
+
+    Integer(Int32) :: i, j, k, jt
+    Real(Int64) :: sx, sz, nsx, nsz
+
+    !$acc parallel loop collapse(2) private(jt,sx,sz,nsx,nsz) present(phi,ovr_u,ovr_w,bed_tx,bed_tz)
+    Do k = 2, nzg-1
+       Do i = 2, nxg-1
+          jt = 0
+          Do j = 3, nyg-1
+             If ( phi(i,j-1,k) < 0d0 .And. phi(i,j,k) >= 0d0 ) Then
+                jt = j
+                Exit
+             End If
+          End Do
+          sx = 0d0;  sz = 0d0;  nsx = 0d0;  nsz = 0d0
+          If ( jt > 0 ) Then
+             If ( i-1 >= 1 ) Then;  If ( ovr_u(i-1,jt,k,1) /= ovr_none ) Then
+                sx = sx + ovr_u(i-1,jt,k,1);  nsx = nsx + 1d0
+             End If;  End If
+             If ( i <= nx-1 ) Then;  If ( ovr_u(i,jt,k,1) /= ovr_none ) Then
+                sx = sx + ovr_u(i,jt,k,1);  nsx = nsx + 1d0
+             End If;  End If
+             If ( k-1 >= 1 ) Then;  If ( ovr_w(i,jt,k-1,3) /= ovr_none ) Then
+                sz = sz + ovr_w(i,jt,k-1,3);  nsz = nsz + 1d0
+             End If;  End If
+             If ( k <= nz-1 ) Then;  If ( ovr_w(i,jt,k,3) /= ovr_none ) Then
+                sz = sz + ovr_w(i,jt,k,3);  nsz = nsz + 1d0
+             End If;  End If
+          End If
+          bed_tx(i,k) = sx/Max(nsx, 1d0)
+          bed_tz(i,k) = sz/Max(nsz, 1d0)
+       End Do
+    End Do
+
+  End Subroutine bed_stress_extract
 
 
   !> Loads on the staircase body (ibm_method = 1): pressure on closed faces (linear extrapolation of the two

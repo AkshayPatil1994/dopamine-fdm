@@ -5,6 +5,7 @@ Module scalar_transport
   Use global
   Use mpi
   Use sgs_models, Only : compute_scalar_diffusivity
+  Use morpho_bed, Only : bed_jb, bed_E, bed_X, bed_pickup
   Use decomp, Only : z_halo_neighbors, x_halo_neighbors, x_periodic_partner, z_periodic_partner
   Use boundary_conditions, Only : apply_periodic_bc_z, apply_periodic_bc_x, update_ghost_interior_planes_x, &
                                   update_ghost_interior_planes, apply_inflow_bc_scalar_x_C, outflow_convection_velocity, &
@@ -54,22 +55,24 @@ Contains
 
   !> RHS for scalar advection-diffusion (MUSCL advection + central diffusion), Sc/Sc_t diffusivity, settling
   !  velocity
-  Subroutine compute_rhs_scalar(C_, U_, V_, W_, Fc_)
+  Subroutine compute_rhs_scalar(C_, U_, V_, W_, Fc_, stage)
 
     Real(Int64), Dimension(nxg, nyg, nzg), Intent(In)    :: C_
     Real(Int64), Dimension(nx,  nyg, nzg), Intent(In)    :: U_
     Real(Int64), Dimension(nxg, ny,  nzg), Intent(In)    :: V_
     Real(Int64), Dimension(nxg, nyg, nz ), Intent(In)    :: W_
     Real(Int64), Dimension(2:nxg-1, 2:nyg-1, 2:nzg-1), Intent(Out) :: Fc_
+    Integer(Int32), Intent(In) :: stage   ! RK stage 1-3 (the bed exchange of the stage is stored by it)
 
-    Call compute_rhs_scalar_core(C_, U_, V_, W_, ws, nu/Sc, 1d0/Sc_t, .False., Fc_)
+    If ( morpho_flag >= 1 ) Call bed_pickup
+    Call compute_rhs_scalar_core(C_, U_, V_, W_, ws, nu/Sc, 1d0/Sc_t, .False., morpho_flag >= 1, stage, Fc_)
 
   End Subroutine compute_rhs_scalar
 
 
   !> Shared MUSCL advection-diffusion core for any cell-centred scalar (sediment concentration, temperature,
   !  ...)
-  Subroutine compute_rhs_scalar_core(C_, U_, V_, W_, w_settle, kappa_mol, kappa_t_inv, temp_wall_flux, Fc_)
+  Subroutine compute_rhs_scalar_core(C_, U_, V_, W_, w_settle, kappa_mol, kappa_t_inv, temp_wall_flux, use_bed, stage, Fc_)
 
     Real(Int64), Dimension(nxg, nyg, nzg), Intent(In)    :: C_
     Real(Int64), Dimension(nx,  nyg, nzg), Intent(In)    :: U_
@@ -77,6 +80,10 @@ Contains
     Real(Int64), Dimension(nxg, nyg, nz ), Intent(In)    :: W_
     Real(Int64), Intent(In) :: w_settle, kappa_mol, kappa_t_inv
     Logical,     Intent(In) :: temp_wall_flux
+    ! use_bed: the faces of the erodible bed (bed_jb) carry no flux except the exchange with the bed: pickup
+    ! bed_E in and settling ws C out of the first fluid cell of each column
+    Logical,     Intent(In) :: use_bed
+    Integer(Int32), Intent(In) :: stage
     Real(Int64), Dimension(2:nxg-1, 2:nyg-1, 2:nzg-1), Intent(Out) :: Fc_
 
     Integer(Int32) :: i, j, k
@@ -90,6 +97,7 @@ Contains
     Real   (Int64) :: flux_lo, flux_hi
     Real   (Int64) :: km_hi, km_lo
     Logical        :: wall_q_lo, wall_q_hi
+    Real   (Int64) :: mxh, mxl, mzh, mzl, myl
 
     If ( .Not. Allocated(kfield) ) Then
        Allocate( kfield(1,1,1) )
@@ -102,10 +110,20 @@ Contains
     Call scalar_fill_pad(C_)
 
     !$acc parallel loop collapse(3) present(Cpad,U_,V_,W_,Fc_,kappa_t,qT_wall,phi,x,xg,y,yg,z,zg,kfield, &
-    !$acc& weight_y_0,weight_y_1,weight_z_0,weight_z_1)
+    !$acc& weight_y_0,weight_y_1,weight_z_0,weight_z_1,bed_jb,bed_E,bed_X)
     Do k = 2, nzg-1
        Do j = 2, nyg-1
           Do i = 2, nxg-1
+
+             ! open (1) or closed (0) lateral and lower faces of the cell
+             mxh = 1d0;  mxl = 1d0;  mzh = 1d0;  mzl = 1d0;  myl = 1d0
+             If ( use_bed ) Then
+                If ( j <= Max(bed_jb(i,k), bed_jb(i+1,k)) ) mxh = 0d0
+                If ( j <= Max(bed_jb(i,k), bed_jb(i-1,k)) ) mxl = 0d0
+                If ( j <= Max(bed_jb(i,k), bed_jb(i,k+1)) ) mzh = 0d0
+                If ( j <= Max(bed_jb(i,k), bed_jb(i,k-1)) ) mzl = 0d0
+                If ( j-1 <= bed_jb(i,k) ) myl = 0d0
+             End If
 
              ! x-advection (U_ on x-faces): MUSCL reconstruction
 
@@ -143,7 +161,7 @@ Contains
              End If
 
              dx_f  = x(i) - x(i-1)
-             adv_x = ( U_(i,j,k)*C_hi - U_(i-1,j,k)*C_lo ) / dx_f
+             adv_x = ( mxh*U_(i,j,k)*C_hi - mxl*U_(i-1,j,k)*C_lo ) / dx_f
 
              !-------- y-advection (V_ - ws on y-faces) --------------------
              ! -- high face (j+1/2) at y(j): V_(i,j,k); subtract ws
@@ -190,7 +208,11 @@ Contains
              ! the top wall closes the domain: no settling flux enters through it (V = 0 there)
              vf = V_(i,j,k) - w_settle
              If ( y_bc_type == 1 .And. j == nyg-1 ) vf = 0d0
-             adv_y = ( vf*C_hi - (V_(i,j-1,k) - w_settle)*C_lo ) / dy_f
+             If ( myl > 0.5d0 ) Then
+                adv_y = ( vf*C_hi - (V_(i,j-1,k) - w_settle)*C_lo ) / dy_f
+             Else
+                adv_y = ( vf*C_hi + w_settle*Cpad(i,j,k) ) / dy_f   ! settling onto the bed
+             End If
 
              !-------- z-advection (W_ on z-faces) -------------------------
              ! -- high face (k+1/2) at z(k): W_(i,j,k)
@@ -227,7 +249,7 @@ Contains
              End If
 
              dz_f  = z(k) - z(k-1)
-             adv_z = ( W_(i,j,k)*C_hi - W_(i,j,k-1)*C_lo ) / dz_f
+             adv_z = ( mzh*W_(i,j,k)*C_hi - mzl*W_(i,j,k-1)*C_lo ) / dz_f
 
              !-------- x-diffusion -----------------------------------------
              ! kappa at the high x-face: plain average of nu_t at (i,j,k), (i+1,j,k) (x uniform)
@@ -238,8 +260,8 @@ Contains
              End If
              kappa_hi = km_hi + 0.5d0*(kappa_t(i,j,k) + kappa_t(i+1,j,k))
              kappa_lo = km_lo + 0.5d0*(kappa_t(i,j,k) + kappa_t(i-1,j,k))
-             diff_x = ( kappa_hi*(Cpad(i+1,j,k) - Cpad(i,j,k))/(xg(i+1)-xg(i)) &
-                      - kappa_lo*(Cpad(i,j,k) - Cpad(i-1,j,k))/(xg(i)-xg(i-1)) ) / dx_f
+             diff_x = ( mxh*kappa_hi*(Cpad(i+1,j,k) - Cpad(i,j,k))/(xg(i+1)-xg(i)) &
+                      - mxl*kappa_lo*(Cpad(i,j,k) - Cpad(i-1,j,k))/(xg(i)-xg(i-1)) ) / dx_f
 
              !-------- y-diffusion -----------------------------------------
              km_hi = kappa_mol;  km_lo = kappa_mol
@@ -250,7 +272,7 @@ Contains
              kappa_hi = km_hi + ( weight_y_0(j  )*kappa_t(i,j,k) + weight_y_1(j  )*kappa_t(i,j+1,k) )
              kappa_lo = km_lo + ( weight_y_0(j-1)*kappa_t(i,j-1,k) + weight_y_1(j-1)*kappa_t(i,j,k) )
              flux_hi = kappa_hi*(Cpad(i,j+1,k) - Cpad(i,j,k))/(yg(j+1)-yg(j))
-             flux_lo = kappa_lo*(Cpad(i,j,k) - Cpad(i,j-1,k))/(yg(j)-yg(j-1))
+             flux_lo = myl*kappa_lo*(Cpad(i,j,k) - Cpad(i,j-1,k))/(yg(j)-yg(j-1))
              If ( wall_q_lo .And. j == 2     ) flux_lo = qT_wall(i,1,k)
              If ( wall_q_hi .And. j == nyg-1 ) flux_hi = qT_wall(i,2,k)
              diff_y = ( flux_hi - flux_lo ) / dy_f
@@ -263,11 +285,17 @@ Contains
              End If
              kappa_hi = km_hi + ( weight_z_0(k  )*kappa_t(i,j,k) + weight_z_1(k  )*kappa_t(i,j,k+1) )
              kappa_lo = km_lo + ( weight_z_0(k-1)*kappa_t(i,j,k-1) + weight_z_1(k-1)*kappa_t(i,j,k) )
-             diff_z = ( kappa_hi*(Cpad(i,j,k+1) - Cpad(i,j,k))/(zg(k+1)-zg(k)) &
-                      - kappa_lo*(Cpad(i,j,k) - Cpad(i,j,k-1))/(zg(k)-zg(k-1)) ) / dz_f
+             diff_z = ( mzh*kappa_hi*(Cpad(i,j,k+1) - Cpad(i,j,k))/(zg(k+1)-zg(k)) &
+                      - mzl*kappa_lo*(Cpad(i,j,k) - Cpad(i,j,k-1))/(zg(k)-zg(k-1)) ) / dz_f
 
              !-------- Assemble RHS ----------------------------------------
              Fc_(i,j,k) = -adv_x - adv_y - adv_z + diff_x + diff_y + diff_z
+             If ( use_bed ) Then
+                If ( j == bed_jb(i,k) + 1 ) Then
+                   Fc_(i,j,k) = Fc_(i,j,k) + bed_E(i,k)/dy_f
+                   bed_X(i,k,stage) = w_settle*Cpad(i,j,k) - bed_E(i,k)
+                End If
+             End If
 
              !-------- IBM gate: zero RHS inside solid --------------------
              If ( ibm_input_mode >= 1 ) Then

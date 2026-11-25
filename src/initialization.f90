@@ -22,6 +22,7 @@ Module initialization
   Use adv_hybrid, Only : adv_init
   Use monitor, Only : open_force_csv
   Use ibm_stress, Only : ibm_stress_init
+  Use morpho_bed, Only : bed_stub
   Use synthetic_eddy_method, Only : init_inflow
   Use uav_actuator, Only : setup_uav
 #ifdef GPU_POISSON
@@ -688,6 +689,8 @@ Contains
        Call read_pressure_restart
        Pst = P(2:nxg,2:nyg-1,2:nzg)
     End If
+
+    If ( morpho_flag < 1 ) Call bed_stub
 
     ! Suspended sediment
     If ( sediment_flag >= 1 ) Then

@@ -7,6 +7,7 @@ Module ibm
   Use decomp, Only : z_halo_neighbors, x_halo_neighbors, x_periodic_partner, z_periodic_partner
   Use boundary_conditions, Only : exchange_velocity_halos
   Use halo_pad, Only : pad_axis, pad_field, pad_field_dev
+  Use morpho_bed, Only : bed_init, bed_to_phi, write_field_sdf
 
   Implicit None
 
@@ -52,7 +53,13 @@ Contains
 
     Integer(Int32) :: n_ghost_u_global, n_ghost_v_global, n_ghost_w_global
 
-    If ( myid==0 ) Write(*,*) 'IBM: reading cell-centre SDF from ', Trim(ibm_sdf_file), '...'
+    If ( myid==0 ) Then
+       If ( morpho_flag >= 1 ) Then
+          Write(*,*) 'IBM: building the cell-centre SDF from the erodible bed...'
+       Else
+          Write(*,*) 'IBM: reading cell-centre SDF from ', Trim(ibm_sdf_file), '...'
+       End If
+    End If
     Call read_phi_from_sdf_file
 
     Call setup_ibm_ext
@@ -300,7 +307,13 @@ Contains
     Umask_cc   = 0d0
     ibm_obj_id = 0d0
 
-    Call read_distributed_scalar_field(ibm_sdf_file, phi)
+    If ( morpho_flag >= 1 ) Then
+       Call bed_init
+       Call bed_to_phi(phi)
+       If ( morph_write_sdf == 1 ) Call write_field_sdf('morph_SDF', phi)
+    Else
+       Call read_distributed_scalar_field(ibm_sdf_file, phi)
+    End If
 
     ! phi ghost BCs at domain boundaries: periodic wrap for periodic x/z, zero-gradient otherwise. Index
     ! 1/nxg (1/nzg) is a rank seam, already filled from the global file slice, so the Neumann branch skips it
@@ -1011,6 +1024,15 @@ Contains
     Real(Int64), Dimension(nxg,nyg,nzg), Intent(InOut) :: C_
 
     Integer(Int32) :: n, i, j, k, ee
+
+    ! erodible bed: the scalar fluxes through the closed faces are masked in the RHS, so the solid cells only
+    ! have to be rank-independent and non-negative
+    If ( morpho_flag >= 1 ) Then
+       !$acc kernels present(C_,Umask_cc)
+       C_ = C_*Umask_cc
+       !$acc end kernels
+       Return
+    End If
 
     ee = ibm_E
     Call ibm_fill_ext_cc(C_)

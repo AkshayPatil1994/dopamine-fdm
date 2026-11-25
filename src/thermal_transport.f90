@@ -23,7 +23,7 @@ Contains
     Real(Int64), Dimension(nxg, nyg, nz ), Intent(In)    :: W_
     Real(Int64), Dimension(2:nxg-1, 2:nyg-1, 2:nzg-1), Intent(Out) :: Ft_
 
-    Call compute_rhs_scalar_core(T_, U_, V_, W_, 0d0, nu/Pr, 1d0/Pr_t, .True., Ft_)
+    Call compute_rhs_scalar_core(T_, U_, V_, W_, 0d0, nu/Pr, 1d0/Pr_t, .True., .False., 1, Ft_)
 
   End Subroutine compute_rhs_temperature
 

@@ -1579,7 +1579,7 @@ Contains
     Csc0 = Cs
     !$acc end kernels
     Do stage = 1, 3
-       Call compute_rhs_scalar_core(Cs, U, Vsc, W, 0d0, 0d0, Merge(1d0/Sc_t, 1d0/Pr_t, kind == 1), kind == 2, Fsc)
+       Call compute_rhs_scalar_core(Cs, U, Vsc, W, 0d0, 0d0, Merge(1d0/Sc_t, 1d0/Pr_t, kind == 1), kind == 2, .False., 1, Fsc)
        a0 = Merge(0.75d0, 1d0/3d0, stage == 2)
        ! written as (u + dt F) + a0 (u0 - (u + dt F)) so that a uniform field with F = 0 is reproduced exactly
        !$acc parallel loop collapse(3) present(Cs,Csc0,Fsc,U,V,W,x,y,z) private(divu)
