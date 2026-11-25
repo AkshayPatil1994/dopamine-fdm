@@ -21,7 +21,7 @@ Contains
 
     Integer(Int32) :: i, k, n, nsub, iter, jn, nflip_loc, nflip
     Real(Int64) :: Rg, Lsat, tm, ex, ez, hx, hz, dn, tanb, cosb, ust2, th, thce, fx, fz, dts, a, cmax(1), cmaxg(1), &
-                   dhmax, hfloor, gs, hbar
+                   dhmax, hfloor, gs, hbar, dhs
     Real(Int64), Allocatable :: Fxf(:,:), Fzf(:,:), gnew(:,:)
 
     If ( morph_morfac <= 0d0 ) Return
@@ -123,11 +123,13 @@ Contains
 
     ! bed height: bed-load and suspended gain, scaled by the morphological factor
     hfloor = yg(2) + 1d-6*(y(2) - y(1))
+    dhs = 0d0
     Do k = 2, nzg-1
        Do i = 2, nxg-1
           gs = bed_exch(i,k) - bed_seen(i,k)
           bed_seen(i,k) = bed_exch(i,k)
           bed_gbl(i,k) = bed_gbl(i,k) + dgb(i,k)
+          dhs = Max(dhs, Abs(morph_morfac*(dgb(i,k) + gs)/(1d0 - morph_porosity)))
           bed_h(i,k) = bed_h(i,k) + morph_morfac*(dgb(i,k) + gs)/(1d0 - morph_porosity)
           If ( bed_h(i,k) < hfloor ) Then
              bed_h(i,k) = hfloor
@@ -139,6 +141,12 @@ Contains
        End Do
     End Do
     Call bed_halo(bed_h);  Call bed_halo(bed_gbl)
+
+    ! time step cap of the next step: the bed moves at most a quarter cell
+    cmax(1) = dhs
+    Call MPI_Allreduce(cmax, cmaxg, 1, MPI_real8, MPI_MAX, MPI_COMM_WORLD, ierr)
+    dt_morph_cap = 1d10
+    If ( cmaxg(1) > 0d0 ) dt_morph_cap = 0.25d0*dymin*dt/cmaxg(1)
 
     ! avalanche: Jacobi sweeps moving the excess of the face slopes over tan(phi_r) downhill (conservative)
     Do iter = 1, morph_aval_iter

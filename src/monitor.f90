@@ -435,6 +435,9 @@ Contains
     Real(Int64), Intent(Out) :: dt_presnap
 
     If ( cfl_adaptive == 1 .And. cfl_now > 0d0 ) dt = Max(dt_min, Min(dt_max, dt*cfl_target/cfl_now*cfl_safety))
+    ! the settling of suspended sediment crosses at most cfl_target cells per step, and the bed moves at most a quarter cell
+    If ( cfl_adaptive == 1 .And. sediment_flag >= 1 .And. ws > 0d0 ) dt = Min(dt, cfl_target*dymin/ws)
+    If ( cfl_adaptive == 1 .And. morpho_flag >= 1 ) dt = Min(dt, dt_morph_cap)
     dt_presnap = dt
     If ( nsave < 0 ) dt = landing_dt(dt, tsave_next - t)
     If ( chunked_snapshot .And. chunk_nsave < 0 ) dt = landing_dt(dt, chunk_tsave_next - t)

@@ -182,7 +182,7 @@ Suspended-sediment passive scalar with Soulsby (1997) settling. Omit to disable.
 
 ## MORPHO
 
-Erodible bed on the staircase IBM (`ibm_input_mode >= 1`, `ibm_method = 1`, `ibm_wall_model_flag = 1`), periodic x and z. The bed height `h(x,z)` replaces `ibm_sdf_file`; a cell is solid if its centre lies below `h`, and the geometry data are rebuilt whenever a cell changes phase. The bed must lie above the first cell centre everywhere (the domain floor stays buried; erosion stops there). Omit to disable. Work in progress: the bed transport is driven by the wall-model stress of the flow or by a prescribed one (tests); a restart does not restore the evolving bed yet.
+Erodible bed on the staircase IBM (`ibm_input_mode >= 1`, `ibm_method = 1`, `ibm_wall_model_flag = 1`), periodic x and z. The bed height `h(x,z)` replaces `ibm_sdf_file`; a cell is solid if its centre lies below `h`, and the geometry data are rebuilt whenever a cell changes phase. The bed must lie above the first cell centre everywhere (the domain floor stays buried; erosion stops there). Omit to disable. The bed transport is driven by the wall-model stress of the flow (or a prescribed one, tests). Use `ibm_pressure = 2`: with it the flow stays divergence-free while cells change phase, without it the divergence next to a moving bed grows. With `cfl_adaptive = 1` the time step is also capped so that suspended sediment settles less than `cfl_target` cells and the bed moves less than a quarter cell per step.
 
 | Parameter | Default | Meaning / how to use |
 |---|---|---|
@@ -207,7 +207,7 @@ Erodible bed on the staircase IBM (`ibm_input_mode >= 1`, `ibm_method = 1`, `ibm
 
 Sediment model. The bed-load layer content `Γ` [m] obeys `dΓ/dt + div(Γ u_b n) = (q_sat - Γ u_b)/L_sat` (upwind, relaxation implicit), `n` the transport direction; the bed gains `(Γ u_b - q_sat)/L_sat`. With `sediment_flag = 1` the faces of the bed carry no scalar flux except the exchange with it: pickup `E = ws E_s(u*)` into the first fluid cell (Garcia and Parker 1991, `E_s` from the bed friction velocity and the particle Reynolds number from `d_s`, `rho_s`, `rho_f`, `nu`) and settling `ws C` out of it. The bed height changes by `morph_morfac (bed-load gain + suspended gain)/(1 - porosity)`, then avalanches. A cell buried by the bed hands its suspended sediment to the bed; an exposed cell starts at `C = 0`. `morph_budget.dat` (every `nmonitor` steps: step, t, suspended volume, bed gain, suspended + bed + layer, layer content, bed volume above the datum) reports the conservation, exact to round-off for any `morph_morfac`.
 
-Each snapshot also writes `<snapshot>.bed`: `h`, `tau_x`, `tau_z` (kinematic bed shear stress of the wall model on the top face of each column, m²/s²) and `Γ` as a big-endian float64 array of shape (`nx+1`, 4, `nz-1`) in the global-x-with-ghost-columns SDF layout.
+Each snapshot also writes `<snapshot>.bed`: `h`, `tau_x`, `tau_z` (kinematic bed shear stress of the wall model on the top face of each column, m²/s²), `Γ`, and the restart state (suspended exchange, bed-load gain, the part of it already applied to `h`, filtered stress) as a big-endian float64 array of shape (`nx+1`, 9, `nz-1`) in the global-x-with-ghost-columns SDF layout. A restart (`restart = 1`) reads `<filein>.bed` next to the snapshot (without it the bed restarts from `&MORPHO`) and trims `morph_budget.dat`.
 
 ## BOUSSINESQ
 

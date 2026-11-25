@@ -11,6 +11,7 @@ ap.add_argument('--case-dir', required=True)
 ap.add_argument('--exe', required=True)
 ap.add_argument('--mpirun', default='mpirun')
 ap.add_argument('--np', type=int, default=2)
+ap.add_argument('--max-div', type=float, default=None, help='closed: bound on the max divergence of the monitor lines')
 a = ap.parse_args()
 
 txt = open(os.path.join(a.case_dir, 'input_parameters')).read()
@@ -30,7 +31,7 @@ def run(text):
     out = (np.fromfile(f, dtype='>f8').reshape((nx_ + 1, 9, nz_ - 1), order='F'),
            np.loadtxt(os.path.join(tmp, 'morph_budget.dat'), ndmin=2))
     shutil.rmtree(tmp)
-    return out
+    return out + (r.stdout,)
 
 
 def par(name, default=None):
@@ -45,7 +46,7 @@ def par(name, default=None):
 nx, nz = int(par('nx')), int(par('nz'))
 Lx, Lz = par('Lx'), par('Lz')
 dx, dz = Lx / (nx - 1), Lz / (nz - 1)
-bed, bud = run(txt)
+bed, bud, log = run(txt)
 # unique cells: file x index 1..nx-2 (the first and last columns are ghost and duplicate), z likewise
 h, gam = [bed[1:nx - 1, c, 1:nz - 2] for c in (0, 3)]
 ok = True
@@ -70,6 +71,10 @@ def report(name, val, want, tol):
 
 if a.what == 'closed':
     report('suspended + bed-load + bed, drift', bud[-1, 4] / bud[0, 4] - 1, 0, 1e-11)
+    if a.max_div is not None:
+        divs = [float(m.group(1)) for m in re.finditer(r'^\s*\d+\s+\S+\s+\S+\s+\S+\s+(\S+)\s+\S+\s+\S+\s+\S+\s+\S+\s+[-\d.]+\s*$', log, re.M)]
+        report('max divergence of the monitor lines', max(divs), a.max_div, 1.0)
+        ok = ok and max(divs) <= a.max_div
     report('bed volume change vs step 1 (nonzero)', 1.0 if abs(bud[-1, 6]/bud[0, 6] - 1) > 1e-3 else 0.0, 1.0, 0)
 elif a.what == 'relax':
     rr = 1 / (1 + dt * ub / Lsat)
@@ -93,7 +98,7 @@ else:
     xg = (np.arange(1, nx - 1) + 0.5) * dx
     w0 = A * np.exp(-0.5 * ((xg - x0) / sig) ** 2)
     # control run without the stress feedback: the ridge stays put, so the difference is the transport of the ridge
-    bed0, _ = run(re.sub(r'morph_tau_gain\s*=\s*[\d.eE+-]+', 'morph_tau_gain = 0.0', txt))
+    bed0, _, _ = run(re.sub(r'morph_tau_gain\s*=\s*[\d.eE+-]+', 'morph_tau_gain = 0.0', txt))
     dh = (bed[1:nx - 1, 0, 1:nz - 2] - bed0[1:nx - 1, 0, 1:nz - 2]).mean(axis=1)
     xc0 = (xg * w0).sum() / w0.sum()   # about the ridge centre, so the monopole of the spin-up transient drops out
     report('ridge displacement / (c T)', ((xg - xc0) * dh).sum() / w0.sum() / (c * T), 1.0, 0.05)

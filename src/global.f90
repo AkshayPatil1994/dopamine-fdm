@@ -476,6 +476,7 @@ Module global
   Real   (Int64) :: cfl_safety    = 0.9d0
   Real   (Int64) :: dt_min        = 1d-10
   Real   (Int64) :: dt_max        = 1d10
+  Real   (Int64) :: dt_morph_cap  = 1d10   ! time step cap of the bed update: the bed moves at most 0.25 cell per step (set by morpho_step)
   Real   (Int64) :: cfl_current   = 0d0
   Real   (Int64) :: cfl_conv_last  = 0d0   ! convective CFL from last step
   Real   (Int64) :: cfl_visc_last  = 0d0   ! viscous CFL from last step
