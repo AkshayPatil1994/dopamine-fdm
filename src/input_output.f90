@@ -68,7 +68,8 @@ Contains
                       morph_bump_h, morph_bump_x0, morph_bump_z0, morph_bump_sx, morph_bump_sz, &
                       morph_regime, morph_aval_iter, morph_porosity, morph_phi_r, morph_theta_c, morph_L_sat, morph_morfac, &
                       morph_ub_fac, morph_cq, morph_deflect, morph_tau_avg, morph_tau_gain, morph_gam_init, morph_ks_fac, &
-                      morph_t_start, morph_qb_coef
+                      morph_t_start, morph_qb_coef, morph_nbody, morph_body_type, morph_body_id, morph_body_x, morph_body_z, &
+                      morph_body_r, morph_body_hz, morph_body_y0, morph_body_y1
 
     Namelist /BOUSSINESQ/ boussinesq_flag, beta_T, T_ref, Pr, Pr_t, &
                            T_bc_bot, T_bc_top, T_wall_bot, T_wall_top, &
@@ -339,6 +340,19 @@ Contains
             Call abort_input( 'ERROR: ibm_pressure = 2 needs the staircase method (ibm_method = 1)' )
        If ( ibm_method == 1 .And. ibm_input_mode < 1 ) &
             Call abort_input( 'ERROR: ibm_method=1 needs an immersed body (ibm_input_mode >= 1)' )
+       If ( morph_nbody < 0 .Or. morph_nbody > max_morph_bodies ) &
+            Call abort_input( 'ERROR: morph_nbody must be between 0 and 8' )
+       If ( morph_nbody > 0 ) Then
+          If ( morpho_flag == 0 ) Call abort_input( 'ERROR: morph_nbody > 0 needs morpho_flag = 1' )
+          Do ib = 1, morph_nbody
+             If ( morph_body_type(ib) < 1 .Or. morph_body_type(ib) > 2 ) &
+                  Call abort_input( 'ERROR: morph_body_type must be 1 (vertical cylinder) or 2 (box)' )
+             If ( morph_body_r(ib) <= 0d0 .Or. ( morph_body_type(ib) == 2 .And. morph_body_hz(ib) <= 0d0 ) ) &
+                  Call abort_input( 'ERROR: morph_body_r (and morph_body_hz for a box) must be positive' )
+             If ( morph_body_id(ib) < 0 .Or. morph_body_id(ib) > max_ibm_objects ) &
+                  Call abort_input( 'ERROR: morph_body_id must be between 0 and 15' )
+          End Do
+       End If
        If ( morpho_flag /= 0 ) Then
           If ( x_bc_type /= 0 .Or. z_bc_type /= 0 ) &
                Call abort_input( 'ERROR: morpho_flag = 1 needs periodic x and z (x_bc_type = z_bc_type = 0)' )
@@ -774,6 +788,15 @@ Contains
     Call Mpi_bcast ( morph_tau_gain,       1, MPI_real8,     0, MPI_COMM_WORLD, ierr )
     Call Mpi_bcast ( morph_gam_init,       1, MPI_real8,     0, MPI_COMM_WORLD, ierr )
     Call Mpi_bcast ( morph_t_start,        1, MPI_real8,     0, MPI_COMM_WORLD, ierr )
+    Call Mpi_bcast ( morph_nbody,          1, MPI_integer,   0, MPI_COMM_WORLD, ierr )
+    Call Mpi_bcast ( morph_body_type, max_morph_bodies, MPI_integer, 0, MPI_COMM_WORLD, ierr )
+    Call Mpi_bcast ( morph_body_id,   max_morph_bodies, MPI_integer, 0, MPI_COMM_WORLD, ierr )
+    Call Mpi_bcast ( morph_body_x,    max_morph_bodies, MPI_real8,   0, MPI_COMM_WORLD, ierr )
+    Call Mpi_bcast ( morph_body_z,    max_morph_bodies, MPI_real8,   0, MPI_COMM_WORLD, ierr )
+    Call Mpi_bcast ( morph_body_r,    max_morph_bodies, MPI_real8,   0, MPI_COMM_WORLD, ierr )
+    Call Mpi_bcast ( morph_body_hz,   max_morph_bodies, MPI_real8,   0, MPI_COMM_WORLD, ierr )
+    Call Mpi_bcast ( morph_body_y0,   max_morph_bodies, MPI_real8,   0, MPI_COMM_WORLD, ierr )
+    Call Mpi_bcast ( morph_body_y1,   max_morph_bodies, MPI_real8,   0, MPI_COMM_WORLD, ierr )
     Call Mpi_bcast ( morph_ks_fac,         1, MPI_real8,     0, MPI_COMM_WORLD, ierr )
     Call Mpi_bcast ( morph_h0,             1, MPI_real8,     0, MPI_COMM_WORLD, ierr )
     Call Mpi_bcast ( morph_bump_h,         1, MPI_real8,     0, MPI_COMM_WORLD, ierr )

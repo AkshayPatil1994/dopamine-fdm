@@ -7,7 +7,7 @@ Module ibm_stress
   Use ieee_arithmetic, Only : ieee_value, ieee_quiet_nan
   Use wallmodel, Only : solve_u_tau_reichardt, solve_u_tau_rough
   Use ibm, Only : dup_cell_flags
-  Use morpho_bed, Only : bed_tx, bed_tz
+  Use morpho_bed, Only : bed_tx, bed_tz, bed_dead
 
   Implicit None
 
@@ -203,7 +203,7 @@ Contains
     Integer(Int32) :: i, j, k, jt
     Real(Int64) :: sx, sz, nsx, nsz
 
-    !$acc parallel loop collapse(2) private(jt,sx,sz,nsx,nsz) present(phi,ovr_u,ovr_w,bed_tx,bed_tz)
+    !$acc parallel loop collapse(2) private(jt,sx,sz,nsx,nsz) present(phi,ovr_u,ovr_w,bed_tx,bed_tz,bed_dead)
     Do k = 2, nzg-1
        Do i = 2, nxg-1
           jt = 0
@@ -214,6 +214,7 @@ Contains
              End If
           End Do
           sx = 0d0;  sz = 0d0;  nsx = 0d0;  nsz = 0d0
+          If ( bed_dead(i,k) /= 0 ) jt = 0   ! covered by a fixed body: its stress is not the bed's
           If ( jt > 0 ) Then
              If ( i-1 >= 1 ) Then;  If ( ovr_u(i-1,jt,k,1) /= ovr_none ) Then
                 sx = sx + ovr_u(i-1,jt,k,1);  nsx = nsx + 1d0

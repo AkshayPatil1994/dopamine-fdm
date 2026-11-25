@@ -6,7 +6,7 @@ import argparse, glob, os, re, shutil, subprocess, sys, tempfile
 import numpy as np
 
 ap = argparse.ArgumentParser()
-ap.add_argument('what', choices=['relax', 'wave', 'aval', 'closed', 'ground'])
+ap.add_argument('what', choices=['relax', 'wave', 'aval', 'closed', 'ground', 'body'])
 ap.add_argument('--case-dir', required=True)
 ap.add_argument('--exe', required=True)
 ap.add_argument('--mpirun', default='mpirun')
@@ -35,7 +35,7 @@ def run(text):
 
 
 def par(name, default=None):
-    m = re.search(r'\b' + name + r'\s*=\s*([\d.eE+-]+)', txt)
+    m = re.search(r'\b' + re.escape(name) + r'\s*=\s*([\d.eE+-]+)', txt)
     if m is None:
         if default is None:
             raise KeyError(name)
@@ -105,6 +105,33 @@ elif a.what == 'aval':
     print('max face slope x %.4f z %.4f (tan phi_r %.4f)' % (sx, sz, tanphi))
     ok = ok and max(sx, sz) <= 1.02 * tanphi
     report('bed volume change', bud[-1, 6] / bud[0, 6] - 1, 0, 1e-12)
+elif a.what == 'body':
+    # fixed cylinders in the erodible-bed domain: the bed under a body is frozen (height, stress, layer), sediment is conserved,
+    # the flow stays divergence-free, and the bed away from the bodies still evolves
+    bed0, _, _ = run(re.sub(r'nsave\s*=\s*\d+', 'nsave = 1', re.sub(r'nsteps\s*=\s*\d+', 'nsteps = 1', re.sub(r'morph_morfac\s*=\s*[\d.eE+-]+', 'morph_morfac = 0.0', txt))))
+    xc = (np.arange(nx + 1) - 0.5) * dx      # file x index i: cell centre (i - 1/2) dx, interior z index k: (k + 1/2) dz
+    zc = (np.arange(nz - 1) + 0.5) * dz
+    X, Z = np.meshgrid(xc, zc, indexing='ij')
+    inner = np.zeros(X.shape, bool)
+    outer = np.ones(X.shape, bool)
+    for n in range(1, int(par('morph_nbody')) + 1):
+        bx, bz, br = par('morph_body_x(%d)' % n), par('morph_body_z(%d)' % n), par('morph_body_r(%d)' % n)
+        r = np.hypot(X - bx, Z - bz)
+        inner |= r < br - 1.2 * max(dx, dz)
+        outer &= r > br + 1.5 * max(dx, dz)
+    print('columns well inside the bodies: %d, outside: %d' % (inner.sum(), outer.sum()))
+    ok = ok and inner.sum() > 0
+    report('height change under the bodies', np.abs(bed[:, 0, :] - bed0[:, 0, :])[inner].max(), 0, 1e-14)
+    report('bed stress under the bodies', max(np.abs(bed[:, 1, :])[inner].max(), np.abs(bed[:, 2, :])[inner].max()), 0, 1e-14)
+    report('bed-load layer under the bodies', np.abs(bed[:, 3, :])[inner].max(), 0, 1e-14)
+    ch = np.abs(bed[:, 0, :] - bed0[:, 0, :])[outer].max()
+    print('largest height change away from the bodies %.4f' % ch)
+    ok = ok and ch > 1e-3
+    report('sediment budget drift', bud[-1, 4] / bud[0, 4] - 1, 0, 1e-11)
+    if a.max_div is not None:
+        divs = [float(m.group(1)) for m in re.finditer(r'^\s*\d+\s+\S+\s+\S+\s+\S+\s+(\S+)\s+\S+\s+\S+\s+\S+\s+\S+\s+[-\d.]+\s*$', log, re.M)]
+        report('max divergence of the monitor lines', max(divs), a.max_div, 1.0)
+        ok = ok and max(divs) <= a.max_div
 else:
     gain, A, x0, sig = par('morph_tau_gain'), par('morph_bump_h'), par('morph_bump_x0'), par('morph_bump_sx')
     mf, T = par('morph_morfac'), nst * dt

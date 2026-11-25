@@ -123,6 +123,12 @@ Contains
                 If ( j <= Max(bed_jb(i,k), bed_jb(i,k+1)) ) mzh = 0d0
                 If ( j <= Max(bed_jb(i,k), bed_jb(i,k-1)) ) mzl = 0d0
                 If ( j-1 <= bed_jb(i,k) ) myl = 0d0
+                ! fixed bodies: the faces next to any solid cell are closed (the same as the bed rule where there is none)
+                If ( phi(i+1,j,k) < 0d0 ) mxh = 0d0
+                If ( phi(i-1,j,k) < 0d0 ) mxl = 0d0
+                If ( phi(i,j,k+1) < 0d0 ) mzh = 0d0
+                If ( phi(i,j,k-1) < 0d0 ) mzl = 0d0
+                If ( phi(i,j-1,k) < 0d0 ) myl = 0d0
              End If
 
              ! x-advection (U_ on x-faces): MUSCL reconstruction

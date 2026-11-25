@@ -523,6 +523,15 @@ Module global
   Real   (Int64) :: morph_tau_avg   = 0d0     ! relaxation time of the wall-model stress filter [s]; 0: none
   Real   (Int64) :: morph_gam_init   = 1d0     ! initial bed-load layer content as a fraction of the saturated one (0: spin-up from the bed)
   Real   (Int64) :: morph_tau_gain  = 0d0     ! test hook: prescribed stress u*^2 (1 + gain (h - mean h))
+  ! fixed solid bodies in the erodible-bed domain (analytic list): type 1 vertical cylinder, 2 box; radius / half widths [m],
+  ! vertical extent y0..y1 (default the whole domain), object id for ibm_z0(id) (0: the body number)
+  Integer(Int32), Parameter :: max_morph_bodies = 8
+  Integer(Int32) :: morph_nbody = 0
+  Integer(Int32) :: morph_body_type(max_morph_bodies) = 1
+  Integer(Int32) :: morph_body_id(max_morph_bodies) = 0
+  Real   (Int64) :: morph_body_x(max_morph_bodies) = 0d0, morph_body_z(max_morph_bodies) = 0d0
+  Real   (Int64) :: morph_body_r(max_morph_bodies) = 0d0, morph_body_hz(max_morph_bodies) = 0d0
+  Real   (Int64) :: morph_body_y0(max_morph_bodies) = -1d30, morph_body_y1(max_morph_bodies) = 1d30
   Real   (Int64) :: morph_h0        = 0d0
   Real   (Int64) :: morph_bump_h    = 0d0
   Real   (Int64) :: morph_bump_x0   = 0d0

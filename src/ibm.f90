@@ -7,7 +7,7 @@ Module ibm
   Use decomp, Only : z_halo_neighbors, x_halo_neighbors, x_periodic_partner, z_periodic_partner
   Use boundary_conditions, Only : exchange_velocity_halos
   Use halo_pad, Only : pad_axis, pad_field, pad_field_dev
-  Use morpho_bed, Only : bed_init, bed_to_phi, write_field_sdf
+  Use morpho_bed, Only : bed_init, bed_to_phi, write_field_sdf, body_apply_ids
 
   Implicit None
 
@@ -369,6 +369,8 @@ Contains
           Call MPI_Abort(MPI_COMM_WORLD, 1, ierr)
        End If
     End If
+
+    If ( morpho_flag >= 1 ) Call body_apply_ids(ibm_obj_id)
 
   End Subroutine read_phi_from_sdf_file
 

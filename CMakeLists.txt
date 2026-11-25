@@ -515,6 +515,7 @@ add_test(NAME vof_advect_prescribed COMMAND $<TARGET_FILE:test_vof_advect>)
 #   morph_sed_small morph_bed_small + suspended sediment exchanging with the bed (settling, Garcia-Parker pickup)
 #   morph_exner_small morph_sed_small with the bed evolving (bed load, avalanche, cells changing phase)
 #   morph_exner_p2_small morph_exner_small with ibm_pressure = 2 and MORFAC 20
+#   morph_body_small morph_exner_p2_small + a fixed cylinder in the domain (bed under it frozen; check_exner.py body)
 #   rsb_small      chan_les_small + Reynolds-stress-budget statistics (stats/rsb_*.bin compared too)
 #   tavg_small     bouss_small + on-the-fly time-averaged statistics incl. T (fields/tavg.20 compared too)
 #   chunk_small    bouss_small + chunked_snapshot box across the rank seams (fields/*Block.20 compared too)
@@ -550,7 +551,7 @@ exec \"$real\" $os \"$@\"
     file(CHMOD "${TEST_MPIRUN}" PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE)
 endif()
 if(Python3_Interpreter_FOUND)
-    foreach(case tgv_small chan_small chan_les_small chan_les_amd_small bouss_amd_small ibm_amd_small duct_small zwall_small sem_small sem_inflow_small sed_small bouss_small uav_small uavpath_small ibm_small ibm_wm_small ibm_stair_small ibm_stair_pressure_small morph_bed_small morph_sed_small morph_exner_small morph_exner_p2_small adv_hybrid_small adv_hybrid3_small ibm_pressure1_small rsb_small tavg_small chunk_small hit_small)
+    foreach(case tgv_small chan_small chan_les_small chan_les_amd_small bouss_amd_small ibm_amd_small duct_small zwall_small sem_small sem_inflow_small sed_small bouss_small uav_small uavpath_small ibm_small ibm_wm_small ibm_stair_small ibm_stair_pressure_small morph_bed_small morph_sed_small morph_exner_small morph_exner_p2_small morph_body_small adv_hybrid_small adv_hybrid3_small ibm_pressure1_small rsb_small tavg_small chunk_small hit_small)
         set(_case_dir ${CMAKE_CURRENT_SOURCE_DIR}/tests/regression/${case})
         set(_cmp ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/regression/compare_monitor.py
                  --case-dir ${_case_dir} --mpirun ${TEST_MPIRUN} --fields --field-tol 1e-8)
@@ -741,6 +742,12 @@ if(Python3_Interpreter_FOUND)
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/regression/check_exner.py closed
                 --case-dir ${CMAKE_CURRENT_SOURCE_DIR}/tests/regression/morph_exner_small --exe $<TARGET_FILE:dopamine>
                 --mpirun ${TEST_MPIRUN} --np 2)
+    foreach(_np 1 2)
+        add_test(NAME morph_body_small_check_np${_np}
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/regression/check_exner.py body --max-div 1e-9
+                    --case-dir ${CMAKE_CURRENT_SOURCE_DIR}/tests/regression/morph_body_small --exe $<TARGET_FILE:dopamine>
+                    --mpirun ${TEST_MPIRUN} --np ${_np})
+    endforeach()
     add_test(NAME morph_exner_p2_small_closed
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/regression/check_exner.py closed --max-div 1e-9
                 --case-dir ${CMAKE_CURRENT_SOURCE_DIR}/tests/regression/morph_exner_p2_small --exe $<TARGET_FILE:dopamine>

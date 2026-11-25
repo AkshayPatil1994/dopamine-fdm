@@ -1,0 +1,77 @@
+! morph_body_small with a fixed cylinder (radius 0.5 m, mid-domain, through the whole depth) and the bump upstream of it: the bed under the
+! body must stay frozen (height, stress, layer), the bump erodes and sediment (suspended + bed load + bed) is conserved, the flow stays
+! divergence-free while cells change phase; rank-count, layout and restart parity. check_exner.py body --max-div.
+
+&DOMAIN
+  nx         = 34,
+  ny         = 17,
+  nz         = 34,
+  Lx         = 6.0,
+  Ly         = 2.0,
+  Lz         = 3.0,
+  grid_type  = 1,
+  alpha_grid = 2.0,
+  p_row      = 0,
+  p_col      = 0,
+/
+
+&PHYSICS
+  nu                   = 0.002531645569620253,
+  dPdx                 = 1.0,
+  dPdz                 = 0.0,
+  sgs_model            = 1,
+  Cs_vreman            = 0.17,
+  flat_wall_model_flag = 1,
+  advection_scheme     = 2,
+/
+
+&NUMERICS
+  dt           = 0.002,
+  nsteps       = 40,
+  nsave        = 40,
+  nmonitor     = 1,
+  cfl_adaptive = 0, pcg_precond = 1,
+/
+
+&BOUNDARY_CONDITIONS
+  bc_face_ylo = 1,
+  bc_face_yhi = 1,
+  x_bc_type = 0,
+  y_bc_type = 1,
+  z_bc_type = 0,
+/
+
+&INITIAL_CONDITIONS
+  Utarget      = 5.0,
+  ic_type      = 4,
+  noise_percent  = 5.0,
+  nstep_init     = 0,
+  restart        = 0,
+/
+
+&IO
+  filein  = 'restart/morph_body_small.1',
+  fileout = 'morph_body_small',
+/
+
+&IBM
+  ibm_input_mode = 1,
+  ibm_method = 1, ibm_pressure = 2, ibm_wall_model_flag = 1,
+  ibm_sdf_file = 'SDF_in',
+/
+
+&MORPHO
+  morpho_flag = 1,
+  morph_morfac = 20.0, morph_t_start = 0.02,
+  morph_init_type = 1,
+  morph_h0 = 0.3, morph_bump_h = 0.5, morph_nbody = 1, morph_body_x(1) = 3.0, morph_body_z(1) = 1.5, morph_body_r(1) = 0.5,
+  morph_bump_x0 = 1.8, morph_bump_z0 = 1.5, morph_bump_sx = 0.6, morph_bump_sz = 0.6,
+/
+
+&SEDIMENT
+  sediment_flag = 1,
+  d_s = 2.0e-2,
+  Sc_t = 0.7,
+  C_ref = 0.05,
+  C_ic_type = 0,
+/

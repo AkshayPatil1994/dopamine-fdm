@@ -24,6 +24,10 @@ Module morpho_bed
   Real(Int64), Allocatable, Dimension(:,:)   :: bed_gam, bed_gbl, bed_seen, bed_seen_g, bed_tfx, bed_tfz
   Logical :: bed_restarted = .False.   ! the bed state came from the restart file
   Real(Int64), Allocatable, Dimension(:,:,:) :: bed_X
+  ! fixed solid bodies: signed distance (>= 0 outside) and object id of the bodies, and the columns whose bed is covered
+  ! by a body (bed_dead = 1: the cell above the bed top belongs to a body, so the bed has no fluid face there)
+  Real(Int64), Allocatable, Dimension(:,:,:) :: phi_fix, body_idf
+  Integer(Int32), Allocatable, Dimension(:,:) :: bed_dead
 
 Contains
 
@@ -63,6 +67,12 @@ Contains
        !$acc exit data delete(bed_jb,bed_E,bed_exch,bed_X,bed_tfx,bed_tfz,bed_erod)
        Deallocate( bed_jb, bed_E, bed_exch, bed_X, bed_erod )
     End If
+    If ( Allocated(bed_dead) ) Then
+       !$acc exit data delete(bed_dead)
+       Deallocate( bed_dead )
+    End If
+    Allocate( bed_dead(nxg,nzg) )
+    bed_dead = 0
     Allocate( bed_jb(nxg,nzg), bed_E(nxg,nzg), bed_exch(nxg,nzg), bed_X(nxg,nzg,3), bed_erod(nxg,nzg) )
     bed_E = 0d0;  bed_exch = 0d0;  bed_X = 0d0
     If ( Allocated(bed_gam) ) Deallocate( bed_gam, bed_gbl, bed_seen, bed_seen_g, bed_tfx, bed_tfz )
@@ -106,9 +116,97 @@ Contains
     bed_erod = Merge(Huge(1d0), 0d0, bed_h > bed_floor_h() )
     If ( morph_morfac > 0d0 .And. bed_restarted ) &   ! what the step before the snapshot left (fixed dt)
        bed_erod = Max(bed_h - bed_floor_h(), 0d0)*(1d0 - morph_porosity)/(morph_morfac*dt)
-    !$acc enter data copyin(bed_jb,bed_E,bed_exch,bed_X,bed_tfx,bed_tfz,bed_erod)
+    !$acc enter data copyin(bed_jb,bed_E,bed_exch,bed_X,bed_tfx,bed_tfz,bed_erod,bed_dead)
+    If ( morph_nbody > 0 ) Call body_init
 
   End Subroutine bed_init
+
+
+  !> Signed distance and object ids of the fixed bodies (analytic list of &MORPHO) on the local array incl. ghost planes,
+  !  with the periodic nearest image so every rank layout sees the same geometry; then the covered columns
+  Subroutine body_init
+
+    Integer(Int32) :: i, j, k, n, id, nup, nup_g
+    Real(Int64) :: dxb, dzb, p, pmin
+
+    If ( Allocated(phi_fix) ) Deallocate( phi_fix, body_idf )
+    Allocate( phi_fix(nxg,nyg,nzg), body_idf(nxg,nyg,nzg) )
+    phi_fix = 1d30;  body_idf = 0d0
+    Do k = 1, nzg
+       Do j = 2, nyg-1
+          Do i = 1, nxg
+             pmin = 1d30;  id = 0
+             Do n = 1, morph_nbody
+                dxb = xg(i) - morph_body_x(n);  dxb = dxb - Lx*Nint(dxb/Lx)
+                dzb = zg(k) - morph_body_z(n);  dzb = dzb - Lz*Nint(dzb/Lz)
+                If ( morph_body_type(n) == 1 ) Then
+                   p = Sqrt(dxb*dxb + dzb*dzb) - morph_body_r(n)
+                Else
+                   p = Max( Abs(dxb) - morph_body_r(n), Abs(dzb) - morph_body_hz(n) )
+                End If
+                p = Max( p, morph_body_y0(n) - yg(j), yg(j) - morph_body_y1(n) )
+                If ( p < pmin ) Then
+                   pmin = p
+                   id = Merge(morph_body_id(n), n, morph_body_id(n) > 0)
+                End If
+             End Do
+             phi_fix(i,j,k) = pmin
+             If ( pmin < 0d0 ) body_idf(i,j,k) = Real(id,Int64)
+          End Do
+       End Do
+    End Do
+    phi_fix(:,1,:) = phi_fix(:,2,:);  phi_fix(:,nyg,:) = phi_fix(:,nyg-1,:)
+
+    ! a body face looking up at fluid that is not the bed (a free horizontal top) would take the settling suspended
+    ! sediment without a deposit store
+    nup = 0
+    If ( sediment_flag >= 1 ) Then
+       Do k = 2, nzg-1
+          Do i = 2, nxg-1
+             Do j = 3, nyg-1
+                If ( phi_fix(i,j-1,k) < 0d0 .And. phi_fix(i,j,k) >= 0d0 .And. yg(j) >= bed_h(i,k) ) nup = nup + 1
+             End Do
+          End Do
+       End Do
+    End If
+    Call MPI_Allreduce(nup, nup_g, 1, MPI_INTEGER, MPI_SUM, MPI_COMM_WORLD, ierr)
+    If ( nup_g > 0 ) Then
+       If ( myid == 0 ) Write(*,'(A)') ' ERROR: a fixed body has an upward-facing surface in the fluid; ' // &
+            'with sediment_flag >= 1 only bodies reaching the top of the domain or standing in the bed are supported'
+       Call MPI_Abort(MPI_COMM_WORLD, 1, ierr)
+    End If
+    Call body_dead_update
+
+  End Subroutine body_init
+
+
+  !> Columns whose bed is covered by a body: the cell above the top solid cell of the bed belongs to a body. They carry no
+  !  bed stress, entrainment, bed-load flux, avalanche or height change (their bed height stays as it is)
+  Subroutine body_dead_update
+
+    Integer(Int32) :: i, k, jf
+
+    If ( .Not. Allocated(phi_fix) ) Return
+    Do k = 1, nzg
+       Do i = 1, nxg
+          jf = bed_jb(i,k) + 1
+          bed_dead(i,k) = Merge(1, 0, jf <= nyg-1 .And. phi_fix(i,Min(jf,nyg),k) < 0d0)
+       End Do
+    End Do
+    bed_erod = Merge(0d0, bed_erod, bed_dead /= 0)
+    !$acc update device(bed_dead,bed_erod)
+
+  End Subroutine body_dead_update
+
+
+  !> Object ids of the fixed bodies into the immersed-body id field (the bed keeps id 0)
+  Subroutine body_apply_ids(oid)
+
+    Real(Int64), Intent(InOut) :: oid(nxg,nyg,nzg)
+
+    If ( Allocated(body_idf) ) Where ( body_idf > 0d0 ) oid = body_idf
+
+  End Subroutine body_apply_ids
 
 
   !> Staircase signed distance from the bed: negative in the cells whose centre lies below the bed. The
@@ -126,6 +224,7 @@ Contains
           End Do
        End Do
     End Do
+    If ( Allocated(phi_fix) ) ph(:,2:nyg-1,:) = Min( ph(:,2:nyg-1,:), phi_fix(:,2:nyg-1,:) )
     ph(:,1,:)   = ph(:,2,:)
     ph(:,nyg,:) = ph(:,nyg-1,:)
 

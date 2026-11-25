@@ -22,7 +22,7 @@ Contains
 
     Integer(Int32) :: i, k, n, nsub, iter, jn, nflip_loc, nflip, ie, ke
     Real(Int64) :: Rg, Lsat, tm, ex, ez, hx, hz, dn, tanb, cosb, ust2, th, thce, fx, fz, dts, a, cmax(1), cmaxg(1), &
-                   dhmax, hfloor, gs, hbar, dhs, dhi, fm, ft, tanphi, tw0, vc, va, fs
+                   dhmax, hfloor, gs, hbar, dhs, dhi, fm, ft, tanphi, tw0, vc, va, fs, hxp, hxm, hzp, hzm
     Real(Int64), Allocatable :: Fxf(:,:), Fzf(:,:), gnew(:,:)
 
     ! wall-model stress, filtered over morph_tau_avg (the closures and, with a filter, the suspended pickup use it)
@@ -68,13 +68,17 @@ Contains
              bed_tfx(i,k) = morph_ustar_fixed**2*Max(1d0 + morph_tau_gain*(bed_h(i,k) - hbar), 0d0)
              bed_tfz(i,k) = 0d0
           End If
+          If ( bed_dead(i,k) /= 0 ) Cycle   ! covered by a fixed body: no transport
           tm = Sqrt(bed_tfx(i,k)**2 + bed_tfz(i,k)**2)
           ex = 1d0;  ez = 0d0
           If ( tm > 1d-30 ) Then
              ex = bed_tfx(i,k)/tm;  ez = bed_tfz(i,k)/tm
           End If
-          hx = (bed_h(i+1,k) - bed_h(i-1,k))/(2d0*dx)
-          hz = (bed_h(i,k+1) - bed_h(i,k-1))/(2d0*dz)
+          ! a covered neighbour is a wall: zero gradient across it
+          hxp = Merge(bed_h(i,k), bed_h(i+1,k), bed_dead(i+1,k) /= 0);  hxm = Merge(bed_h(i,k), bed_h(i-1,k), bed_dead(i-1,k) /= 0)
+          hzp = Merge(bed_h(i,k), bed_h(i,k+1), bed_dead(i,k+1) /= 0);  hzm = Merge(bed_h(i,k), bed_h(i,k-1), bed_dead(i,k-1) /= 0)
+          hx = (hxp - hxm)/(2d0*dx)
+          hz = (hzp - hzm)/(2d0*dz)
           fx = ex - morph_deflect*hx/Sqrt(Max(tm/Rg, morph_theta_c))
           fz = ez - morph_deflect*hz/Sqrt(Max(tm/Rg, morph_theta_c))
           dn = Sqrt(fx*fx + fz*fz)
@@ -123,12 +127,14 @@ Contains
           Do i = 1, nxg-1
              fx = 0.5d0*(vx(i,k) + vx(i+1,k))
              Fxf(i,k) = fx*Merge(bed_gam(i,k), bed_gam(i+1,k), fx >= 0d0)
+             If ( bed_dead(i,k) /= 0 .Or. bed_dead(i+1,k) /= 0 ) Fxf(i,k) = 0d0
           End Do
        End Do
        Do k = 1, nzg-1
           Do i = 2, nxg-1
              fz = 0.5d0*(vz(i,k) + vz(i,k+1))
              Fzf(i,k) = fz*Merge(bed_gam(i,k), bed_gam(i,k+1), fz >= 0d0)
+             If ( bed_dead(i,k) /= 0 .Or. bed_dead(i,k+1) /= 0 ) Fzf(i,k) = 0d0
           End Do
        End Do
        Do k = 2, nzg-1
@@ -151,6 +157,7 @@ Contains
     dhs = 0d0
     Do k = 2, nzg-1
        Do i = 2, nxg-1
+          If ( bed_dead(i,k) /= 0 ) Cycle
           bed_gbl(i,k) = bed_gbl(i,k) + dgb(i,k)
           ! gain not yet in the bed height (real volume per area; the bed-load layer content is part of it, so only the
           ! divergence of the bed-load flux changes the height, not the build-up of the layer); a fraction of it (dt/morph_tau_avg, at most a quarter cell
@@ -173,6 +180,7 @@ Contains
     vc = 0d0;  va = 0d0
     Do k = 2, ke
        Do i = 2, ie
+          If ( bed_dead(i,k) /= 0 ) Cycle
           If ( bed_h(i,k) < hfloor ) vc = vc + (hfloor - bed_h(i,k))
           If ( bed_h(i,k) > hfloor ) va = va + (bed_h(i,k) - hfloor)
        End Do
@@ -185,8 +193,8 @@ Contains
           floor_warned = .True.
        End If
        fs = Max(1d0 - vc/Max(va, 1d-300), 0d0)
-       Where ( bed_h > hfloor ) bed_h = hfloor + (bed_h - hfloor)*fs
-       Where ( bed_h < hfloor ) bed_h = hfloor
+       Where ( bed_h > hfloor .And. bed_dead == 0 ) bed_h = hfloor + (bed_h - hfloor)*fs
+       Where ( bed_h < hfloor .And. bed_dead == 0 ) bed_h = hfloor
     End If
     Call bed_halo(bed_h);  Call bed_halo(bed_gbl)
 
@@ -202,10 +210,19 @@ Contains
        dhmax = 0d0
        Do k = 2, nzg-1
           Do i = 2, nxg-1
-             Call face_transfer(bed_h(i,k), bed_h(i-1,k), dx, fx);  dh(i,k) = dh(i,k) + fx
-             Call face_transfer(bed_h(i,k), bed_h(i+1,k), dx, fx);  dh(i,k) = dh(i,k) + fx
-             Call face_transfer(bed_h(i,k), bed_h(i,k-1), dz, fx);  dh(i,k) = dh(i,k) + fx
-             Call face_transfer(bed_h(i,k), bed_h(i,k+1), dz, fx);  dh(i,k) = dh(i,k) + fx
+             If ( bed_dead(i,k) /= 0 ) Cycle
+             If ( bed_dead(i-1,k) == 0 ) Then
+                Call face_transfer(bed_h(i,k), bed_h(i-1,k), dx, fx);  dh(i,k) = dh(i,k) + fx
+             End If
+             If ( bed_dead(i+1,k) == 0 ) Then
+                Call face_transfer(bed_h(i,k), bed_h(i+1,k), dx, fx);  dh(i,k) = dh(i,k) + fx
+             End If
+             If ( bed_dead(i,k-1) == 0 ) Then
+                Call face_transfer(bed_h(i,k), bed_h(i,k-1), dz, fx);  dh(i,k) = dh(i,k) + fx
+             End If
+             If ( bed_dead(i,k+1) == 0 ) Then
+                Call face_transfer(bed_h(i,k), bed_h(i,k+1), dz, fx);  dh(i,k) = dh(i,k) + fx
+             End If
              dhmax = Max(dhmax, Abs(dh(i,k)))
           End Do
        End Do
@@ -217,6 +234,7 @@ Contains
     End Do
 
     bed_erod = Max(bed_h - hfloor, 0d0)*(1d0 - morph_porosity)/(morph_morfac*dt)
+    bed_erod = Merge(0d0, bed_erod, bed_dead /= 0)
     !$acc update device(bed_erod)
 
     ! cells that changed phase: the sediment of a cell buried by the bed joins the bed, the geometry follows
@@ -247,6 +265,7 @@ Contains
           !$acc update device(Cscal)
           flipped_c_synced = .False.
        End If
+       Call body_dead_update
        Call morpho_refresh_geometry
     End If
 
