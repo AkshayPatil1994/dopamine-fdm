@@ -55,7 +55,7 @@
 
 &IBM
   ibm_input_mode = 1,
-  ibm_method = 1, ibm_wall_model_flag = 1,
+  ibm_method = 1, ibm_wall_model_flag = 1, ibm_z0(0) = 1.0e-3,
   ibm_sdf_file = 'SDF_in',
 /
 

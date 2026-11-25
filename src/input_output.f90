@@ -67,7 +67,7 @@ Contains
     Namelist /MORPHO/ morpho_flag, morph_init_type, morph_write_sdf, morph_refresh_every, morph_ustar_fixed, morph_h0, &
                       morph_bump_h, morph_bump_x0, morph_bump_z0, morph_bump_sx, morph_bump_sz, &
                       morph_regime, morph_aval_iter, morph_porosity, morph_phi_r, morph_theta_c, morph_L_sat, morph_morfac, &
-                      morph_ub_fac, morph_cq, morph_deflect, morph_tau_avg, morph_tau_gain, morph_gam_init
+                      morph_ub_fac, morph_cq, morph_deflect, morph_tau_avg, morph_tau_gain, morph_gam_init, morph_ks_fac
 
     Namelist /BOUSSINESQ/ boussinesq_flag, beta_T, T_ref, Pr, Pr_t, &
                            T_bc_bot, T_bc_top, T_wall_bot, T_wall_top, &
@@ -769,6 +769,7 @@ Contains
     Call Mpi_bcast ( morph_tau_avg,        1, MPI_real8,     0, MPI_COMM_WORLD, ierr )
     Call Mpi_bcast ( morph_tau_gain,       1, MPI_real8,     0, MPI_COMM_WORLD, ierr )
     Call Mpi_bcast ( morph_gam_init,       1, MPI_real8,     0, MPI_COMM_WORLD, ierr )
+    Call Mpi_bcast ( morph_ks_fac,         1, MPI_real8,     0, MPI_COMM_WORLD, ierr )
     Call Mpi_bcast ( morph_h0,             1, MPI_real8,     0, MPI_COMM_WORLD, ierr )
     Call Mpi_bcast ( morph_bump_h,         1, MPI_real8,     0, MPI_COMM_WORLD, ierr )
     Call Mpi_bcast ( morph_bump_x0,        1, MPI_real8,     0, MPI_COMM_WORLD, ierr )
@@ -818,6 +819,8 @@ Contains
     Call Mpi_bcast ( ibm_T_bc_type, Size(ibm_T_bc_type), MPI_integer, 0, MPI_COMM_WORLD, ierr )
     Call Mpi_bcast ( ibm_T_wall,    Size(ibm_T_wall),    MPI_real8,   0, MPI_COMM_WORLD, ierr )
     Call Mpi_bcast ( ibm_z0,        Size(ibm_z0),        MPI_real8,   0, MPI_COMM_WORLD, ierr )
+    ! the bed stress is the skin friction of the grains: a rough wall of ks = morph_ks_fac d_s unless ibm_z0(0) is given
+    If ( morpho_flag >= 1 .And. ibm_z0(0) <= 0d0 ) ibm_z0(0) = morph_ks_fac*d_s/30d0
 
     Call Mpi_bcast ( rsb_active,           1, MPI_integer,   0, MPI_COMM_WORLD, ierr )
     Call Mpi_bcast ( rsb_freq,             1, MPI_integer,   0, MPI_COMM_WORLD, ierr )

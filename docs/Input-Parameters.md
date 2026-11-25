@@ -195,6 +195,7 @@ Erodible bed on the staircase IBM (`ibm_input_mode >= 1`, `ibm_method = 1`, `ibm
 | `morph_theta_c` | `0.047` | Critical Shields number (`0.01` is typical for the aeolian regime); raised uphill and lowered downhill with the slope along the transport direction, `θc (cos β + sin β / tan φ_r)`, floor 0.1. |
 | `morph_phi_r` | `33` | Angle of repose [deg]: the slope above which the avalanche moves bed volume downhill (conservative Jacobi sweeps, at most `morph_aval_iter` = `400` per step). |
 | `morph_porosity` | `0.4` | Bed porosity. |
+| `morph_ks_fac` | `2.5` | The bed stress is the skin friction of the grains: the wall model uses the roughness `z0 = morph_ks_fac d_s / 30` unless `ibm_z0(0)` is set. |
 | `morph_L_sat` | `0` | Saturation length [m] of the bed-load layer; `<= 0` uses `2 (rho_s/rho_f) d_s` (unverified default). |
 | `morph_ub_fac` | `10` | Bed-load speed `u_b = morph_ub_fac sqrt(max(tau, θc (s-1) g d))`. |
 | `morph_cq` | `2` | Aeolian saturated-flux coefficient. |

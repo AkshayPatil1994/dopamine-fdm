@@ -512,6 +512,7 @@ Module global
   Real   (Int64) :: morph_porosity  = 0.4d0
   Real   (Int64) :: morph_phi_r     = 33d0    ! angle of repose [deg]
   Real   (Int64) :: morph_theta_c   = 0.047d0 ! critical Shields number
+  Real   (Int64) :: morph_ks_fac    = 2.5d0   ! skin-friction roughness ks = morph_ks_fac d_s: ibm_z0(0) = ks/30 unless set
   Real   (Int64) :: morph_L_sat     = 0d0     ! saturation length [m]; <= 0: 2 rho_s/rho_f d_s
   Real   (Int64) :: morph_morfac    = 1d0     ! morphological acceleration factor; 0: frozen bed
   Real   (Int64) :: morph_ub_fac    = 10d0    ! bed-load speed over the friction velocity
