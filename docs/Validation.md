@@ -88,6 +88,16 @@ Single-run analytic gates on a quiescent column or with a prescribed stress (`te
 
 Rank-count and layout parity (fields and the `.bed` file), restart equality and CPU-vs-GPU parity are part of the regression suite (A.1). Not validated: the coefficients of the Garcia and Parker law below `Rp = 3.5`, the saturation-length defaults, the aeolian flux coefficient and the slope deflection (see `morph_*` in the Input-Parameters `&MORPHO` section), and dune migration against measurements.
 
+### Exploratory barchan runs (not a validation)
+
+**Aeolian seed.** A Gaussian hill (0.8 m high, standard deviations 1.6 m and 2.6 m) on a non-erodible floor in a $24\times6\times12$ m periodic box ($192\times48\times96$ cells), 250 µm sand in air, wall-model LES with $u_*\approx0.4$ m/s, `morph_regime = 2`, `morph_morfac = 1e4`, bed released at $t=40$ s, run to 170 s (2719 s on one GPU, 0.056 s/step). Sediment is conserved: the bed volume of `morph_budget.dat` is constant to 12 digits. The hill flattens from 0.87 m to 0.42 m crest height and develops a crescent with two horns and a lee slope. With 0.125 m cells the dune is only 3 to 7 cells high, the hill is not a barchan equilibrium shape, and the 1.4e-7 m/s centroid speed is a transient of a dissolving hill: **no speed or shape should be read from it**. (A volume computed from the snapshots changes by $-0.8$ %, which is 0.6 mm of floor offset over the $288$ m$^2$ area, an artefact of the floor reference in the post-processing, not of the model.)
+
+**Subaqueous reference data for the planned comparison.** Franklin and Charru (2011, J. Fluid Mech. 675, 199) measured barchans from a conical heap of glass beads in a turbulent water channel (6 m long, 60 mm high, 120 mm wide, $Re = 9000$ to $24000$; series 2: $d = 0.18$ mm, $\rho_p=2600$ kg/m$^3$, $V_\mathrm{fall}=20.6$ mm/s, $Re_s=3.7$). After the dune has travelled about its own length it keeps its shape, with
+
+$$W = 1.1\,L,\qquad H = 0.12\,(L-70\,d),\qquad L_h = 0.3\,(L-30\,d),$$
+
+and its velocity follows $V_d/V_\mathrm{ref} = 280\,Re_s\,(d/L)\,(\theta-\theta_t)^{2.5}$, with $V_\mathrm{ref}=\sqrt{(s-1)gd}$, the Shields number $\theta$ from the dune friction velocity $u_{*d}=1.2\,u_*$ ($u_*$ the smooth-wall value) and $\theta_t\approx0.05$ (their relation for the Bagnold flux with the Meyer-Peter and Müller law does not fit). A pilot case for the model (`morph_regime = 1`, `morph_qb_coef = 4`, half the channel height with a free-slip top, periodic in $z$ so without side walls) and the comparison with these relations are in preparation; this section will list the measured $W/L$, $H$, $L_h$ and $V_d$ against them when the run is complete.
+
 ## B.1 Taylor–Green vortex, Re = 1600
 
 Decay of the Taylor–Green vortex in the periodic box $(2\pi)^3$ at $Re=1600$ with `sgs_model = 0` (DNS), `advection_scheme = 1` and grids of

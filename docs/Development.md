@@ -38,6 +38,9 @@ fdm-dopamine/
 │   ├── projection.f90       # Pressure projection (FFTW + 2decomp&fft pencil transposes, or GPU when ENABLE_GPU=ON)
 │   ├── time_integration.f90 # RK3 time stepping
 │   ├── monitor.f90          # Runtime statistics
+│   ├── morpho_bed.f90       # Erodible bed (morpho_flag): bed height, pickup, exchange bookkeeping, .bed sidecar, budget
+│   ├── morpho_exner.f90     # Bed update: bed-load layer, Exner height with MORFAC, floor, avalanche, cell flips
+│   ├── morpho_geometry.f90  # Rebuild of the bed-derived staircase IBM data when cells change phase
 │   ├── reynolds_stress_budget.f90  # Pope §7.4 budget (all 6 components)
 │   ├── probe_output.f90     # Line/slice probe output
 │   ├── uav_actuator.f90     # UAV actuator-disk rotor forcing (moving marker ring)

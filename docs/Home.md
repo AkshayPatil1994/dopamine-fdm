@@ -27,7 +27,7 @@ A parallel finite-difference solver for the 3-D incompressible Navier–Stokes e
 - **Numerics**: staggered MAC grid, second-order central differences, low-storage RK3, fractional-step projection with a spectral pressure solver (FFTW3 + [2decomp&fft](https://github.com/2decomp-fft/2decomp-fft) transposes), stretched wall-normal and spanwise grids.
 - **Boundaries**: periodic, no-slip or free-slip walls, 4-wall ducts, inflow/outflow with constant, synthetic-eddy (ESEM) or recycled-precursor inflow.
 - **Walls and turbulence**: DNS, LES with the AMD (default) or Vreman eddy viscosity, flat-wall and IBM equilibrium wall models (smooth and rough), ghost-cell or staircase IBM from signed-distance fields.
-- **Physics modules**: Boussinesq temperature, suspended sediment, Lagrangian particles, rotation, oscillatory forcing, UAV actuator disk.
+- **Physics modules**: Boussinesq temperature, suspended sediment, Lagrangian particles, rotation, oscillatory forcing, UAV actuator disk, erodible bed (Exner bed-load and suspended exchange on the staircase IBM, [Numerics §14](Numerics.md#14-erodible-bed-morpho_flag--1)).
 - **Two-phase flow**: PLIC-VOF, consistent momentum transport (WENO5-Z), surface tension, wave-flume inlet and relaxation zones; off by default and then a strict no-op.
 - **Diagnostics**: full Pope §7.4 Reynolds-stress budget, line/slice probes, per-stage profiler.
 - **Parallel**: results are independent of rank count and layout and agree between CPU and GPU builds.

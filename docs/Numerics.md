@@ -804,3 +804,100 @@ With `vof_active = 1`, `vof_flow = 1` the code solves the incompressible two-flu
 fraction $C$ is advected by geometric PLIC sweeps, the momentum is transported with the same mass fluxes as the density, and the
 variable-density pressure equation is solved by PCG preconditioned with the mask-aware multigrid (`pcg_precond = 1`, the default with y walls) or the fast Poisson solver of §4. The single-phase solver of
 §§1–12 is untouched when `vof_active = 0`. Equations, method, validation and limits: [Two-Phase VOF](Two-Phase-VOF.md).
+
+## 14. Erodible bed (`morpho_flag = 1`)
+
+An Exner-type model for the evolution of an erodible bed under the resolved flow (scour, dunes, barchans). The bed is a height
+field $h(x,z)$ on the cell columns of the **staircase IBM** ($\texttt{ibm\_method}=1$); the flow sees the bed through the
+usual solid masks, and the bed is driven by the wall-model stress of the flow. Single-phase only, periodic in $x$ and $z$.
+Input: [Input Parameters § MORPHO](Input-Parameters.md#morpho).
+
+### 14.1 State and coupling
+
+Per column $(i,k)$: the bed height $h$ and its top solid cell `bed_jb`, the bed-load layer content $\Gamma$ [m of sediment
+volume per area], and the running exchange totals. Per flow step the order is: flow step (RK3) → the exchange with the
+suspended sediment accumulated over the three stages (`bed_accumulate`, weights `rk_coef(3,:)`) → `morpho_step`
+(closures, $\Gamma$ transport, $h$ update, avalanche, cell flips). The wall-model stress of each column is taken from the
+top face of the solid column (the log-law stress of the IBM wall model, `bed_stress_extract`); the skin-friction roughness is
+$z_0 = k_{s,fac}\,d_s/30$ (`morph_ks_fac`, default 2.5) unless `ibm_z0(0)` is set.
+
+### 14.2 Sediment stores and exchange
+
+Three stores exchange mass: the suspended concentration $C$ (the scalar of §8), the bed-load layer $\Gamma$ and the bed. With
+`sediment_flag = 1` the faces of the bed carry no scalar flux except the exchange: **pickup** $E=w_s E_s(u_*)$ into the first
+fluid cell with the Garcia and Parker (1991) entrainment function ($E_s = A/(1+A/0.3)$, $A=1.3\cdot10^{-7}Z_u^5$,
+$Z_u = (u_*/w_s)R_p^{0.6}$ for $R_p>3.5$ and $0.586\,(u_*/w_s)R_p^{1.23}$ below, $R_p=\sqrt{(s-1)gd_s}\,d_s/\nu$), and
+**settling** $w_sC$ out of it. Solid cells hold $C=0$. The **bed-load layer** obeys
+
+$$\frac{\partial\Gamma}{\partial t}+\nabla\!\cdot(\Gamma u_b\,\mathbf n)=\frac{q_\mathrm{sat}-\Gamma u_b}{L_\mathrm{sat}},$$
+
+with $\mathbf n$ the transport direction, discretised with first-order upwind fluxes (sub-stepped for the CFL) and an
+implicit relaxation, so the steady flux $q=\Gamma u_b$ relaxes to $q_\mathrm{sat}$ over $L_\mathrm{sat}$. The bed gains
+$(\Gamma u_b - q_\mathrm{sat})/L_\mathrm{sat}$.
+
+### 14.3 Closures
+
+* **Regime 1, subaqueous:** $q_\mathrm{sat} = c_q(\theta-\theta_{c})^{3/2}d_s\sqrt{(s-1)gd_s}$, $c_q=8$ Meyer-Peter and Müller (1948) or $4$ Wong and Parker (2006), `morph_qb_coef`; $L_\mathrm{sat}=25\,d_s$.
+* **Regime 2, aeolian:** $q_\mathrm{sat}=c_q(\rho_f/\rho_s)\,u_*^3/g\,(1-u_{*t}^2/u_*^2)$ (`morph_cq` = 2), $u_{*t}^2=\theta_c(s-1)gd_s$; $L_\mathrm{sat}=2.2(\rho_s/\rho_f)d_s$.
+* **Slope:** the critical Shields number along the transport direction is $\theta_c(\cos\beta+\sin\beta/\tan\varphi_r)$ (floor 0.1). The transport direction is that of the stress, optionally deflected by the slope (`morph_deflect`).
+* **Bed-load speed:** $u_b = f_u\sqrt{\max(\tau_b,\theta_c(s-1)gd_s)}$, $f_u$ = `morph_ub_fac`.
+
+The stress is filtered in time with `morph_tau_avg` before it enters any closure; the suspended pickup uses the same
+filtered stress (the Garcia and Parker law is calibrated for the mean stress and grows like $u_*^5$, so the instantaneous LES
+stress would over-predict it). Coefficients that are not verified against the original papers: the $R_p<3.5$ branch of
+$Z_u$, the saturation-length prefactors, the aeolian flux coefficient and the deflection (see [Validation A.3](Validation.md#a3-erodible-bed)).
+
+### 14.4 Bed height and the morphological factor
+
+$$(1-p)\,\frac{\partial h}{\partial t} = \text{MORFAC}\,\Big(\underbrace{\text{bed-load flux divergence}}_{\text{deposit}-\text{entrainment}} +\; w_sC_b - E\Big),$$
+
+with $p$ the porosity and MORFAC (Roelvink 2006) = `morph_morfac`: the bed evolves MORFAC times faster than the real-time flow
+and sediment stores. The layer content $\Gamma$ is a real-time stock, so its build-up never changes $h$ (it would be
+multiplied by MORFAC): only the divergence of the flux $\Gamma u_b$ and the suspended exchange do. Because the instantaneous
+exchange of a turbulent flow is noisy and the factor multiplies the noise (a random walk of the bed), the gain of a column
+is passed on to $h$ through a filter of time `morph_tau_avg`, with a **pending carry-over** (`bed_seen`, `bed_seen_g`): the
+height follows MORFAC times the sediment exchanged without bias, but a transient cannot throw the bed by cells. The change of one
+step is capped at a quarter cell, the time step is then capped (with `cfl_adaptive = 1`) so that the bed moves at most a
+quarter cell per step and suspended sediment settles less than `cfl_target` cells.
+
+Limits on MORFAC: the bed speed must stay well below the bed-load speed $u_b$ (the kinematic wave speed error is about
+$0.6\,c/u_b$), and with suspended sediment MORFAC $\ll (1-p)/C_b$, otherwise a rising bed buries more suspended
+sediment than the accelerated rise absorbs and runs away. Before `morph_t_start` the bed is frozen so that the flow and the
+suspension spin up in real time (their transient exchange never reaches $h$); the bed-load layer then starts saturated
+(`morph_gam_init`, the bed supplies it).
+
+### 14.5 Floor and supply limit
+
+A column whose bed is at the first cell centre is **non-erodible floor**: nothing is entrained from it. The entrainment is
+limited by the supply above the floor, $q_\mathrm{sat}\le \tfrac12\,\mathrm{erod}\,L_\mathrm{sat}$ and the suspended
+pickup $\le\tfrac12\,\mathrm{erod}$, with $\mathrm{erod}=(h-h_\mathrm{floor})(1-p)/(\mathrm{MORFAC}\,\Delta t)$ the
+largest erosion rate the column can supply. A flux divergence that would still take $h$ below the floor is taken from the bed above the
+floor instead (every column in proportion to its height above it), so no sediment is created (a warning is printed once).
+
+### 14.6 Avalanche
+
+After the height update, Jacobi sweeps move the excess of each face slope over $\tan\varphi_r$ downhill (0.2 of the excess
+per sweep, up to `morph_aval_iter` sweeps per step); the transfers are conservative face fluxes, so the bed volume is conserved to round-off.
+
+### 14.7 Geometry refresh when a cell changes phase
+
+A cell is solid if its centre lies below $h$ (`bed_jb`). When any column changes `bed_jb`, `morpho_refresh_geometry` rebuilds
+the bed-derived data from $h$: the signed distance, `Umask_cc`, the face masks of the pressure projection, the hybrid-advection
+coefficients and the SGS band (no ghost lists: the staircase scheme needs none). The cost is linear in the cell count (a few
+tens of ms at $4\cdot10^5$ cells) and a refresh of an unchanged bed is bit-identical. A cell buried by the bed hands its
+suspended sediment to the bed exchange (like any deposit); an exposed cell starts at $C=0$ with zero velocity. With
+$\texttt{ibm\_pressure}=2$ the velocity stays divergence-free to round-off while cells flip (about $10^{-13}$); with `0` the
+divergence next to a moving bed grows.
+
+### 14.8 Conservation, restart and parallel conventions
+
+* **Budget:** every `nmonitor` steps `morph_budget.dat` receives `step, t, suspended, bed gain, suspended + bed gain + layer, layer content, bed volume above the datum`. The total (column 5) is conserved to round-off for any MORFAC (the closure involves the real-time exchange, not $h$); the bed volume follows MORFAC times the exchange except for the layer content.
+* **Restart:** each snapshot has a `.bed` sidecar of ten fields ($h$, the two stress components, $\Gamma$, the exchange accumulators and their filtered/pending parts) in a global array with ghost columns; `restart = 1` reads it (without it the bed restarts from `&MORPHO`) and trims `morph_budget.dat`. A restarted run reproduces the uninterrupted one.
+* **Periodic duplicates:** with periodic $x$ and $z$ the last cell of the last rank duplicates the first; every global sum skips it and every 2D update copies it. The 2D fields have their own halo exchange (`bed_halo`) across ranks and the periodic wrap.
+* **GPU:** the flow, scalar and masks run on the device; the 2D bed update and the geometry rebuild run on the host once per flow step (measured 4 to 20 ms per step at $0.9\cdot10^6$ cells in an aeolian run; piles with steep slopes cost more because of the avalanche sweeps). Results agree between the CPU and GPU builds (regression parity cases).
+
+### 14.9 Limitations
+
+Single-phase, periodic in $x$ and $z$, staircase bed (a bed feature needs of the order of ten cells in height to be resolved),
+one grain size, a bed-load layer closed by a saturation length rather than resolved saltation, and transport coefficients that
+are not yet validated (§14.3). See [Validation § A.3](Validation.md#a3-erodible-bed).
