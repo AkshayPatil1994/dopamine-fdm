@@ -21,10 +21,17 @@ Contains
 
     Integer(Int32) :: i, k, n, nsub, iter, jn, nflip_loc, nflip
     Real(Int64) :: Rg, Lsat, tm, ex, ez, hx, hz, dn, tanb, cosb, ust2, th, thce, fx, fz, dts, a, cmax(1), cmaxg(1), &
-                   dhmax, hfloor, gs, hbar, dhs
+                   dhmax, hfloor, gs, hbar, dhs, dhi, fm
     Real(Int64), Allocatable :: Fxf(:,:), Fzf(:,:), gnew(:,:)
 
-    If ( morph_morfac <= 0d0 ) Return
+    ! frozen bed (morph_morfac = 0) or before morph_t_start: the suspended exchange of this period does not reach the bed height
+    If ( morph_morfac <= 0d0 .Or. t < morph_t_start ) Then
+       If ( morph_morfac > 0d0 ) Then
+          !$acc update host(bed_exch)
+          bed_seen = bed_exch
+       End If
+       Return
+    End If
 
     If ( .Not. Allocated(qs) ) Then
        Allocate( qs(nxg,nzg), ub(nxg,nzg), vx(nxg,nzg), vz(nxg,nzg), dgb(nxg,nzg), dh(nxg,nzg) )
@@ -84,8 +91,10 @@ Contains
     Call bed_halo(vx);  Call bed_halo(vz)
     If ( first_call ) Then
        If ( .Not. bed_restarted ) Then
+          ! the layer content that exists at the start was taken from the bed (without changing its height)
           bed_gam = morph_gam_init*qs/Max(ub, 1d-30)
-          Call bed_halo(bed_gam)
+          bed_gbl = bed_gbl - bed_gam
+          Call bed_halo(bed_gam);  Call bed_halo(bed_gbl)
        End If
        first_call = .False.
     End If
@@ -129,8 +138,12 @@ Contains
           gs = bed_exch(i,k) - bed_seen(i,k)
           bed_seen(i,k) = bed_exch(i,k)
           bed_gbl(i,k) = bed_gbl(i,k) + dgb(i,k)
-          dhs = Max(dhs, Abs(morph_morfac*(dgb(i,k) + gs)/(1d0 - morph_porosity)))
-          bed_h(i,k) = bed_h(i,k) + morph_morfac*(dgb(i,k) + gs)/(1d0 - morph_porosity)
+          ! where the accelerated change would exceed a quarter cell the factor is reduced (down to the real rate)
+          dhi = (dgb(i,k) + gs)/(1d0 - morph_porosity)
+          fm  = morph_morfac
+          If ( fm*Abs(dhi) > 0.25d0*dymin ) fm = Max(1d0, 0.25d0*dymin/Abs(dhi))
+          dhs = Max(dhs, fm*Abs(dhi))
+          bed_h(i,k) = bed_h(i,k) + fm*dhi
           If ( bed_h(i,k) < hfloor ) Then
              bed_h(i,k) = hfloor
              If ( .Not. floor_warned ) Then
@@ -177,8 +190,12 @@ Contains
              nflip_loc = nflip_loc + 1
              If ( sediment_flag >= 1 .And. jn > bed_jb(i,k) ) Then
                 If ( .Not. flipped_c_synced ) Call sync_c_host
+                ! at its real volume: it joins bed_exch and the bed height at once, not through the MORFAC-scaled gain
                 Do n = bed_jb(i,k)+1, jn
-                   bed_exch(i,k) = bed_exch(i,k) + Cscal(i,n,k)*(y(n) - y(n-1))
+                   gs = Cscal(i,n,k)*(y(n) - y(n-1))
+                   bed_exch(i,k) = bed_exch(i,k) + gs
+                   bed_seen(i,k) = bed_seen(i,k) + gs
+                   bed_h(i,k) = bed_h(i,k) + gs/(1d0 - morph_porosity)
                    Cscal(i,n,k) = 0d0
                 End Do
              End If
@@ -188,6 +205,7 @@ Contains
     End Do
     Call MPI_Allreduce(nflip_loc, nflip, 1, MPI_INTEGER, MPI_MAX, MPI_COMM_WORLD, ierr)
     If ( nflip > 0 ) Then
+       Call bed_halo(bed_h);  Call bed_halo(bed_exch);  Call bed_halo(bed_seen)
        !$acc update device(bed_jb,bed_exch)
        If ( flipped_c_synced ) Then
           !$acc update device(Cscal)

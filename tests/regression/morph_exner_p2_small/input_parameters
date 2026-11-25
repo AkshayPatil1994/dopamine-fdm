@@ -1,4 +1,4 @@
-! morph_exner_small with the incremental body pressure (ibm_pressure = 2) and a larger MORFAC, so cells keep changing phase: the flow must stay
+! morph_exner_small with the incremental body pressure (ibm_pressure = 2), a larger MORFAC and the bed released after 0.02 s, so cells keep changing phase: the flow must stay
 ! divergence-free (monitored max divergence) across the flips; rank-count, layout and restart parity. check_exner.py closed --max-div.
 
 &DOMAIN
@@ -61,7 +61,7 @@
 
 &MORPHO
   morpho_flag = 1,
-  morph_morfac = 20.0,
+  morph_morfac = 20.0, morph_t_start = 0.02,
   morph_init_type = 1,
   morph_h0 = 0.3, morph_bump_h = 0.5,
   morph_bump_x0 = 3.0, morph_bump_z0 = 1.5, morph_bump_sx = 0.6, morph_bump_sz = 0.6,
