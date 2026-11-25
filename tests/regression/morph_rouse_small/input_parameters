@@ -50,6 +50,7 @@
 
 &MORPHO
   morpho_flag = 1,
+  morph_morfac = 0,   ! frozen bed
   morph_init_type = 0,
   morph_h0 = 0.05,
   morph_ustar_fixed = 0.4,

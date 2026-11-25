@@ -100,6 +100,8 @@ def read_raw_files(case_dir, patterns):
             a = array.array('d')
             b = open(f, 'rb').read()
             a.frombytes(b[:len(b) // 8 * 8])
+            if f.endswith('.bed'):   # big-endian sidecar of the erodible bed
+                a.byteswap()
             out[os.path.relpath(f, case_dir)] = a
     return out
 

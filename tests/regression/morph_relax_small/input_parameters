@@ -1,0 +1,62 @@
+! Quiescent column over a flat erodible bed with a prescribed friction velocity above the threshold and no suspended sediment: the
+! bed-load layer relaxes to its saturated content q_sat/u_b over the saturation length (exponentially, rate u_b/L_sat) and the
+! bed gives up exactly the layer content. check_exner.py relax.
+
+&DOMAIN
+  nx = 10, ny = 21, nz = 12,
+  Lx = 0.4, Ly = 0.4, Lz = 0.4,
+  grid_type = 1,
+  p_row = 0, p_col = 0,
+/
+
+&PHYSICS
+  nu = 0.001,
+  sgs_model = 0,
+/
+
+&NUMERICS
+  dt = 1.0e-4,
+  nsteps = 200,
+  nsave = 200,
+  nmonitor = 10,
+  cfl_adaptive = 0,
+/
+
+&BOUNDARY_CONDITIONS
+  bc_face_ylo = 1,
+  bc_face_yhi = 1,
+  x_bc_type = 0,
+  y_bc_type = 1,
+  z_bc_type = 0,
+/
+
+&INITIAL_CONDITIONS
+  Utarget = 0.0,
+  ic_type = 3,
+  noise_percent = 0.0,
+  restart = 0,
+/
+
+&IO
+  filein  = 'restart/morph_relax_small.1',
+  fileout = 'morph_relax_small',
+/
+
+&IBM
+  ibm_input_mode = 1,
+  ibm_method = 1, ibm_wall_model_flag = 1,
+/
+
+&MORPHO
+  morpho_flag = 1,
+  morph_init_type = 0,
+  morph_h0 = 0.1,
+  morph_ustar_fixed = 0.2,
+  morph_regime = 1,
+  morph_morfac = 1.0,
+/
+
+&SEDIMENT
+  sediment_flag = 0,
+  d_s = 1.0e-3,
+/

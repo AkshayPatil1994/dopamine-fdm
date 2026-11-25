@@ -304,6 +304,7 @@ list(APPEND SRCS
     src/vof_mg.f90
     src/vof_pressure.f90
     src/morpho_geometry.f90
+    src/morpho_exner.f90
     src/vof_state.f90
     src/vof_curv.f90
     src/monitor.f90
@@ -512,6 +513,7 @@ add_test(NAME vof_advect_prescribed COMMAND $<TARGET_FILE:test_vof_advect>)
 #   ibm_wm_small   ibm_small with the IBM wall model on (ibm_wall_model_flag=1)
 #   morph_bed_small ibm_stair_small with the bed built in the solver from a &MORPHO Gaussian bump (no SDF file)
 #   morph_sed_small morph_bed_small + suspended sediment exchanging with the bed (settling, Garcia-Parker pickup)
+#   morph_exner_small morph_sed_small with the bed evolving (bed load, avalanche, cells changing phase; no restart test yet)
 #   rsb_small      chan_les_small + Reynolds-stress-budget statistics (stats/rsb_*.bin compared too)
 #   tavg_small     bouss_small + on-the-fly time-averaged statistics incl. T (fields/tavg.20 compared too)
 #   chunk_small    bouss_small + chunked_snapshot box across the rank seams (fields/*Block.20 compared too)
@@ -547,7 +549,7 @@ exec \"$real\" $os \"$@\"
     file(CHMOD "${TEST_MPIRUN}" PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE)
 endif()
 if(Python3_Interpreter_FOUND)
-    foreach(case tgv_small chan_small chan_les_small chan_les_amd_small bouss_amd_small ibm_amd_small duct_small zwall_small sem_small sem_inflow_small sed_small bouss_small uav_small uavpath_small ibm_small ibm_wm_small ibm_stair_small ibm_stair_pressure_small morph_bed_small morph_sed_small adv_hybrid_small adv_hybrid3_small ibm_pressure1_small rsb_small tavg_small chunk_small hit_small)
+    foreach(case tgv_small chan_small chan_les_small chan_les_amd_small bouss_amd_small ibm_amd_small duct_small zwall_small sem_small sem_inflow_small sed_small bouss_small uav_small uavpath_small ibm_small ibm_wm_small ibm_stair_small ibm_stair_pressure_small morph_bed_small morph_sed_small morph_exner_small adv_hybrid_small adv_hybrid3_small ibm_pressure1_small rsb_small tavg_small chunk_small hit_small)
         set(_case_dir ${CMAKE_CURRENT_SOURCE_DIR}/tests/regression/${case})
         set(_cmp ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/regression/compare_monitor.py
                  --case-dir ${_case_dir} --mpirun ${TEST_MPIRUN} --fields --field-tol 1e-8)
@@ -566,6 +568,9 @@ if(Python3_Interpreter_FOUND)
         endif()
         if(case STREQUAL "chunk_small")
             set(_extra --files fields/*Block.*)
+        endif()
+        if(case MATCHES "^morph_")
+            set(_extra --files fields/*.bed)
         endif()
         add_test(NAME ${case}_${_kind}_np1_vs_np${TEST_PARITY_NPROCS}
             COMMAND ${_cmp} --exe-a $<TARGET_FILE:dopamine> --exe-b $<TARGET_FILE:dopamine>
@@ -612,7 +617,9 @@ if(Python3_Interpreter_FOUND)
             endif()
         endforeach()
 
-        # hot-start restart reproduces an uninterrupted run (all field blocks incl. scalars), at np=1 and np=N
+        # hot-start restart reproduces an uninterrupted run (all field blocks incl. scalars), at np=1 and np=N; the evolving bed
+        # (morph_exner_small) is not restored by a restart yet
+        if(NOT case STREQUAL "morph_exner_small")
         foreach(_np 1 ${TEST_PARITY_NPROCS})
             set(_rtol 1e-12)
             add_test(NAME ${case}_${_kind}_restart_np${_np}
@@ -624,6 +631,7 @@ if(Python3_Interpreter_FOUND)
                     ENVIRONMENT "LD_LIBRARY_PATH=${TEST_LD_LIBRARY_PATH}:$ENV{LD_LIBRARY_PATH}")
             endif()
         endforeach()
+        endif()
         if(ENABLE_GPU AND CPU_REFERENCE_EXE AND NOT case STREQUAL "sem_inflow_small")
             set(_ref_mpirun ${TEST_MPIRUN})
             if(CPU_REFERENCE_MPIRUN)
@@ -722,6 +730,19 @@ if(Python3_Interpreter_FOUND)
                     --case-dir ${CMAKE_CURRENT_SOURCE_DIR}/tests/regression/morph_rouse_small --exe $<TARGET_FILE:dopamine>
                     --mpirun ${TEST_MPIRUN} --np ${_np})
     endforeach()
+
+    foreach(_chk relax wave aval)
+        foreach(_np 1 2)
+            add_test(NAME morph_${_chk}_small_np${_np}
+                COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/regression/check_exner.py ${_chk}
+                        --case-dir ${CMAKE_CURRENT_SOURCE_DIR}/tests/regression/morph_${_chk}_small --exe $<TARGET_FILE:dopamine>
+                        --mpirun ${TEST_MPIRUN} --np ${_np})
+        endforeach()
+    endforeach()
+    add_test(NAME morph_exner_small_closed
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/regression/check_exner.py closed
+                --case-dir ${CMAKE_CURRENT_SOURCE_DIR}/tests/regression/morph_exner_small --exe $<TARGET_FILE:dopamine>
+                --mpirun ${TEST_MPIRUN} --np 2)
 
     # Two-fluid / VOF cases (tests/regression/vof_check.py): volume conservation, boundedness, shape error against the stored
     # bound and decomposition independence of vof_diag.dat. The reversal cases run the prescribed LeVeque/Enright fields through the

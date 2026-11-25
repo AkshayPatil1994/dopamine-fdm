@@ -65,7 +65,9 @@ Contains
                          C_ic_type, C_ic_height
 
     Namelist /MORPHO/ morpho_flag, morph_init_type, morph_write_sdf, morph_refresh_every, morph_ustar_fixed, morph_h0, &
-                      morph_bump_h, morph_bump_x0, morph_bump_z0, morph_bump_sx, morph_bump_sz
+                      morph_bump_h, morph_bump_x0, morph_bump_z0, morph_bump_sx, morph_bump_sz, &
+                      morph_regime, morph_aval_iter, morph_porosity, morph_phi_r, morph_theta_c, morph_L_sat, morph_morfac, &
+                      morph_ub_fac, morph_cq, morph_deflect, morph_tau_avg, morph_tau_gain, morph_gam_init
 
     Namelist /BOUSSINESQ/ boussinesq_flag, beta_T, T_ref, Pr, Pr_t, &
                            T_bc_bot, T_bc_top, T_wall_bot, T_wall_top, &
@@ -336,6 +338,15 @@ Contains
             Call abort_input( 'ERROR: ibm_pressure = 2 needs the staircase method (ibm_method = 1)' )
        If ( ibm_method == 1 .And. ibm_input_mode < 1 ) &
             Call abort_input( 'ERROR: ibm_method=1 needs an immersed body (ibm_input_mode >= 1)' )
+       If ( morpho_flag /= 0 ) Then
+          If ( x_bc_type /= 0 .Or. z_bc_type /= 0 ) &
+               Call abort_input( 'ERROR: morpho_flag = 1 needs periodic x and z (x_bc_type = z_bc_type = 0)' )
+          If ( morph_regime < 1 .Or. morph_regime > 2 ) Call abort_input( 'ERROR: morph_regime must be 1 or 2' )
+          If ( morph_porosity < 0d0 .Or. morph_porosity >= 1d0 .Or. morph_morfac < 0d0 .Or. morph_phi_r <= 0d0 .Or. &
+               morph_phi_r >= 90d0 .Or. morph_theta_c <= 0d0 ) Call abort_input( 'ERROR: invalid &MORPHO transport parameters' )
+          If ( ibm_surface_nsampling > 0 ) &
+               Call abort_input( 'ERROR: ibm_surface_nsampling reads the start-up IBM lists, not valid with morpho_flag = 1' )
+       End If
        If ( morpho_flag /= 0 .And. ( ibm_method /= 1 .Or. ibm_input_mode < 1 .Or. ibm_wall_model_flag /= 1 ) ) &
             Call abort_input( 'ERROR: morpho_flag = 1 needs the staircase IBM with its wall model (ibm_input_mode >= 1, ' // &
             'ibm_method = 1, ibm_wall_model_flag = 1)' )
@@ -745,6 +756,19 @@ Contains
     Call Mpi_bcast ( morph_refresh_every,  1, MPI_integer,   0, MPI_COMM_WORLD, ierr )
     Call Mpi_bcast ( morph_write_sdf,      1, MPI_integer,   0, MPI_COMM_WORLD, ierr )
     Call Mpi_bcast ( morph_ustar_fixed,    1, MPI_real8,     0, MPI_COMM_WORLD, ierr )
+    Call Mpi_bcast ( morph_regime,         1, MPI_integer,   0, MPI_COMM_WORLD, ierr )
+    Call Mpi_bcast ( morph_aval_iter,      1, MPI_integer,   0, MPI_COMM_WORLD, ierr )
+    Call Mpi_bcast ( morph_porosity,       1, MPI_real8,     0, MPI_COMM_WORLD, ierr )
+    Call Mpi_bcast ( morph_phi_r,          1, MPI_real8,     0, MPI_COMM_WORLD, ierr )
+    Call Mpi_bcast ( morph_theta_c,        1, MPI_real8,     0, MPI_COMM_WORLD, ierr )
+    Call Mpi_bcast ( morph_L_sat,          1, MPI_real8,     0, MPI_COMM_WORLD, ierr )
+    Call Mpi_bcast ( morph_morfac,         1, MPI_real8,     0, MPI_COMM_WORLD, ierr )
+    Call Mpi_bcast ( morph_ub_fac,         1, MPI_real8,     0, MPI_COMM_WORLD, ierr )
+    Call Mpi_bcast ( morph_cq,             1, MPI_real8,     0, MPI_COMM_WORLD, ierr )
+    Call Mpi_bcast ( morph_deflect,        1, MPI_real8,     0, MPI_COMM_WORLD, ierr )
+    Call Mpi_bcast ( morph_tau_avg,        1, MPI_real8,     0, MPI_COMM_WORLD, ierr )
+    Call Mpi_bcast ( morph_tau_gain,       1, MPI_real8,     0, MPI_COMM_WORLD, ierr )
+    Call Mpi_bcast ( morph_gam_init,       1, MPI_real8,     0, MPI_COMM_WORLD, ierr )
     Call Mpi_bcast ( morph_h0,             1, MPI_real8,     0, MPI_COMM_WORLD, ierr )
     Call Mpi_bcast ( morph_bump_h,         1, MPI_real8,     0, MPI_COMM_WORLD, ierr )
     Call Mpi_bcast ( morph_bump_x0,        1, MPI_real8,     0, MPI_COMM_WORLD, ierr )

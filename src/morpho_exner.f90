@@ -1,0 +1,236 @@
+!> Exner bed update: bed-load layer Gam (entrainment, saturation-length deposition, upwind transport), bed
+!  height h from the bed-load and suspended exchange (scaled by morph_morfac), avalanching to the angle of
+!  repose, and the staircase geometry refresh when a cell changes phase
+Module morpho_exner
+
+  Use iso_fortran_env, Only : Int32, Int64
+  Use global
+  Use mpi
+  Use morpho_bed
+  Use morpho_geometry, Only : morpho_refresh_geometry
+
+  Implicit None
+
+  Real(Int64), Allocatable, Dimension(:,:) :: qs, ub, vx, vz, dgb, dh   ! work arrays (nxg,nzg)
+  Logical :: floor_warned = .False., flipped_c_synced = .False., first_call = .True.
+
+Contains
+
+  !> One flow step of the bed: closures from the bed stress, Gam transport, h update, avalanche, flips
+  Subroutine morpho_step
+
+    Integer(Int32) :: i, k, n, nsub, iter, jn, nflip_loc, nflip
+    Real(Int64) :: Rg, Lsat, tm, ex, ez, hx, hz, dn, tanb, cosb, ust2, th, thce, fx, fz, dts, a, cmax(1), cmaxg(1), &
+                   dhmax, hfloor, gs, hbar
+    Real(Int64), Allocatable :: Fxf(:,:), Fzf(:,:), gnew(:,:)
+
+    If ( morph_morfac <= 0d0 ) Return
+
+    If ( .Not. Allocated(qs) ) Then
+       Allocate( qs(nxg,nzg), ub(nxg,nzg), vx(nxg,nzg), vz(nxg,nzg), dgb(nxg,nzg), dh(nxg,nzg) )
+    End If
+    Allocate( Fxf(nxg,nzg), Fzf(nxg,nzg), gnew(nxg,nzg) )
+
+    !$acc update host(bed_tx,bed_tz,bed_exch)
+    hbar = 0d0
+    If ( morph_tau_gain /= 0d0 ) hbar = bed_mean_h()
+    Rg   = (rho_s/rho_f - 1d0)*grav*d_s
+    Lsat = morph_L_sat
+    If ( Lsat <= 0d0 ) Lsat = 2d0*rho_s/rho_f*d_s
+    a = 1d0
+    If ( morph_tau_avg > 0d0 ) a = Min(dt/morph_tau_avg, 1d0)
+
+    ! closures per column: stress, transport direction, saturated flux, bed-load speed
+    qs = 0d0;  ub = 0d0;  vx = 0d0;  vz = 0d0
+    Do k = 2, nzg-1
+       Do i = 2, nxg-1
+          If ( morph_ustar_fixed > 0d0 ) Then
+             bed_tfx(i,k) = morph_ustar_fixed**2*Max(1d0 + morph_tau_gain*(bed_h(i,k) - hbar), 0d0)
+             bed_tfz(i,k) = 0d0
+          Else
+             bed_tfx(i,k) = bed_tfx(i,k) + a*(bed_tx(i,k) - bed_tfx(i,k))
+             bed_tfz(i,k) = bed_tfz(i,k) + a*(bed_tz(i,k) - bed_tfz(i,k))
+          End If
+          tm = Sqrt(bed_tfx(i,k)**2 + bed_tfz(i,k)**2)
+          ex = 1d0;  ez = 0d0
+          If ( tm > 1d-30 ) Then
+             ex = bed_tfx(i,k)/tm;  ez = bed_tfz(i,k)/tm
+          End If
+          hx = (bed_h(i+1,k) - bed_h(i-1,k))/(2d0*dx)
+          hz = (bed_h(i,k+1) - bed_h(i,k-1))/(2d0*dz)
+          fx = ex - morph_deflect*hx/Sqrt(Max(tm/Rg, morph_theta_c))
+          fz = ez - morph_deflect*hz/Sqrt(Max(tm/Rg, morph_theta_c))
+          dn = Sqrt(fx*fx + fz*fz)
+          If ( dn > 1d-12 ) Then
+             fx = fx/dn;  fz = fz/dn
+          Else
+             fx = ex;  fz = ez
+          End If
+          ! critical Shields number along the transport direction (uphill harder, downhill easier)
+          tanb = fx*hx + fz*hz
+          cosb = 1d0/Sqrt(1d0 + tanb*tanb)
+          thce = morph_theta_c*Max(cosb + tanb*cosb/Tan(morph_phi_r*acos(-1d0)/180d0), 0.1d0)
+          th   = tm/Rg
+          If ( morph_regime == 1 ) Then
+             If ( th > thce ) qs(i,k) = 8d0*(th - thce)**1.5d0*d_s*Sqrt(Rg)
+          Else
+             ust2 = thce*Rg
+             If ( tm > ust2 ) qs(i,k) = morph_cq*rho_f/rho_s*tm**1.5d0/grav*(1d0 - ust2/tm)
+          End If
+          ub(i,k) = morph_ub_fac*Sqrt(Max(tm, morph_theta_c*Rg))
+          vx(i,k) = ub(i,k)*fx;  vz(i,k) = ub(i,k)*fz
+       End Do
+    End Do
+    Call bed_halo(vx);  Call bed_halo(vz)
+    If ( first_call ) Then
+       bed_gam = morph_gam_init*qs/Max(ub, 1d-30)
+       Call bed_halo(bed_gam)
+       first_call = .False.
+    End If
+
+    ! bed-load layer: explicit upwind transport (substeps for the CFL), implicit relaxation to the saturated flux
+    cmax(1) = Maxval(Abs(vx(2:nxg-1,2:nzg-1)))/dx + Maxval(Abs(vz(2:nxg-1,2:nzg-1)))/dz
+    Call MPI_Allreduce(cmax, cmaxg, 1, MPI_real8, MPI_MAX, MPI_COMM_WORLD, ierr)
+    nsub = Max(1, Ceiling(dt*cmaxg(1)))
+    dts  = dt/nsub
+    dgb  = 0d0
+    Do n = 1, nsub
+       Fxf = 0d0;  Fzf = 0d0
+       Do k = 2, nzg-1
+          Do i = 1, nxg-1
+             fx = 0.5d0*(vx(i,k) + vx(i+1,k))
+             Fxf(i,k) = fx*Merge(bed_gam(i,k), bed_gam(i+1,k), fx >= 0d0)
+          End Do
+       End Do
+       Do k = 1, nzg-1
+          Do i = 2, nxg-1
+             fz = 0.5d0*(vz(i,k) + vz(i,k+1))
+             Fzf(i,k) = fz*Merge(bed_gam(i,k), bed_gam(i,k+1), fz >= 0d0)
+          End Do
+       End Do
+       Do k = 2, nzg-1
+          Do i = 2, nxg-1
+             gnew(i,k) = ( bed_gam(i,k) + dts*( -(Fxf(i,k) - Fxf(i-1,k))/dx - (Fzf(i,k) - Fzf(i,k-1))/dz &
+                                               + qs(i,k)/Lsat ) )/( 1d0 + dts*ub(i,k)/Lsat )
+             dgb(i,k) = dgb(i,k) + dts*( gnew(i,k)*ub(i,k) - qs(i,k) )/Lsat
+          End Do
+       End Do
+       bed_gam(2:nxg-1,2:nzg-1) = gnew(2:nxg-1,2:nzg-1)
+       Call bed_halo(bed_gam)
+    End Do
+
+    ! bed height: bed-load and suspended gain, scaled by the morphological factor
+    hfloor = yg(2) + 1d-6*(y(2) - y(1))
+    Do k = 2, nzg-1
+       Do i = 2, nxg-1
+          gs = bed_exch(i,k) - bed_seen(i,k)
+          bed_seen(i,k) = bed_exch(i,k)
+          bed_gbl(i,k) = bed_gbl(i,k) + dgb(i,k)
+          bed_h(i,k) = bed_h(i,k) + morph_morfac*(dgb(i,k) + gs)/(1d0 - morph_porosity)
+          If ( bed_h(i,k) < hfloor ) Then
+             bed_h(i,k) = hfloor
+             If ( .Not. floor_warned ) Then
+                Write(*,'(A,I0)') ' WARNING: the bed reached the buried floor, erosion stops there (step ', istep
+                floor_warned = .True.
+             End If
+          End If
+       End Do
+    End Do
+    Call bed_halo(bed_h);  Call bed_halo(bed_gbl)
+
+    ! avalanche: Jacobi sweeps moving the excess of the face slopes over tan(phi_r) downhill (conservative)
+    Do iter = 1, morph_aval_iter
+       dh = 0d0
+       dhmax = 0d0
+       Do k = 2, nzg-1
+          Do i = 2, nxg-1
+             Call face_transfer(bed_h(i,k), bed_h(i-1,k), dx, fx);  dh(i,k) = dh(i,k) + fx
+             Call face_transfer(bed_h(i,k), bed_h(i+1,k), dx, fx);  dh(i,k) = dh(i,k) + fx
+             Call face_transfer(bed_h(i,k), bed_h(i,k-1), dz, fx);  dh(i,k) = dh(i,k) + fx
+             Call face_transfer(bed_h(i,k), bed_h(i,k+1), dz, fx);  dh(i,k) = dh(i,k) + fx
+             dhmax = Max(dhmax, Abs(dh(i,k)))
+          End Do
+       End Do
+       cmax(1) = dhmax
+       Call MPI_Allreduce(cmax, cmaxg, 1, MPI_real8, MPI_MAX, MPI_COMM_WORLD, ierr)
+       If ( cmaxg(1) < 1d-9*dx ) Exit
+       bed_h(2:nxg-1,2:nzg-1) = bed_h(2:nxg-1,2:nzg-1) + dh(2:nxg-1,2:nzg-1)
+       Call bed_halo(bed_h)
+    End Do
+
+    ! cells that changed phase: the sediment of a cell buried by the bed joins the bed, the geometry follows
+    nflip_loc = 0
+    Do k = 1, nzg
+       Do i = 1, nxg
+          jn = Count( yg(2:nyg-1) < bed_h(i,k) ) + 1
+          If ( jn /= bed_jb(i,k) ) Then
+             nflip_loc = nflip_loc + 1
+             If ( sediment_flag >= 1 .And. jn > bed_jb(i,k) ) Then
+                If ( .Not. flipped_c_synced ) Call sync_c_host
+                Do n = bed_jb(i,k)+1, jn
+                   bed_exch(i,k) = bed_exch(i,k) + Cscal(i,n,k)*(y(n) - y(n-1))
+                   Cscal(i,n,k) = 0d0
+                End Do
+             End If
+             bed_jb(i,k) = jn
+          End If
+       End Do
+    End Do
+    Call MPI_Allreduce(nflip_loc, nflip, 1, MPI_INTEGER, MPI_MAX, MPI_COMM_WORLD, ierr)
+    If ( nflip > 0 ) Then
+       !$acc update device(bed_jb,bed_exch)
+       If ( flipped_c_synced ) Then
+          !$acc update device(Cscal)
+          flipped_c_synced = .False.
+       End If
+       Call morpho_refresh_geometry
+    End If
+
+    Deallocate( Fxf, Fzf, gnew )
+
+  Contains
+
+    !> Mass moved off the cell with height h1 towards a neighbour h2 when the face slope exceeds tan(phi_r)
+    Subroutine face_transfer(h1, h2, ds, t)
+
+      Real(Int64), Intent(In)  :: h1, h2, ds
+      Real(Int64), Intent(Out) :: t
+      Real(Int64) :: ex_
+
+      t = 0d0
+      ex_ = Abs(h1 - h2) - Tan(morph_phi_r*acos(-1d0)/180d0)*ds
+      If ( ex_ > 0d0 ) t = -Sign(0.2d0*ex_, h1 - h2)
+
+    End Subroutine face_transfer
+
+    Subroutine sync_c_host
+
+      !$acc update host(Cscal)
+      flipped_c_synced = .True.
+
+    End Subroutine sync_c_host
+
+  End Subroutine morpho_step
+
+
+  !> Append the mass budget of the step to morph_budget.dat: step, t, suspended, bed (suspended + bed-load
+  !  gain), their total with the bed-load layer, the layer content and the bed volume above the datum
+  Subroutine morpho_report
+
+    Real(Int64) :: m_susp, m_bed, m_gam, m_h
+    Integer(Int32) :: ibud
+
+    If ( sediment_flag >= 1 ) Then
+       Call bed_budget(m_susp, m_bed, m_gam, m_h, Cs=Cscal)
+    Else
+       Call bed_budget(m_susp, m_bed, m_gam, m_h)
+    End If
+    If ( myid == 0 ) Then
+       Open(newunit=ibud, file='morph_budget.dat', position='append', action='write')
+       Write(ibud,'(I8,6ES24.15)') istep, t, m_susp, m_bed, m_susp + m_bed + m_gam, m_gam, m_h
+       Close(ibud)
+    End If
+
+  End Subroutine morpho_report
+
+End Module morpho_exner

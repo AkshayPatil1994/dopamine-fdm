@@ -4,7 +4,7 @@ Module morpho_bed
   Use iso_fortran_env, Only : Int32, Int64
   Use global
   Use mpi
-  Use decomp, Only : x_periodic_partner, z_periodic_partner
+  Use decomp, Only : x_periodic_partner, z_periodic_partner, x_halo_neighbors, z_halo_neighbors
 
   Implicit None
 
@@ -16,6 +16,9 @@ Module morpho_bed
   ! suspended-sediment exchange with the bed per unit area [m/s of solids]: pickup bed_E, and the net
   ! deposition (ws C - E) of each scalar RK stage, bed_X(:,:,stage); bed_exch is its time integral [m]
   Real(Int64), Allocatable, Dimension(:,:)   :: bed_E, bed_exch
+  ! bed-load layer: Gam = solid volume in motion per area [m], bed_gbl = its time-integrated gain of the bed [m],
+  ! bed_seen = part of bed_exch already passed to the bed height, bed_tfx/tfz = filtered wall-model stress
+  Real(Int64), Allocatable, Dimension(:,:)   :: bed_gam, bed_gbl, bed_seen, bed_tfx, bed_tfz
   Real(Int64), Allocatable, Dimension(:,:,:) :: bed_X
 
 Contains
@@ -51,6 +54,9 @@ Contains
     End If
     Allocate( bed_jb(nxg,nzg), bed_E(nxg,nzg), bed_exch(nxg,nzg), bed_X(nxg,nzg,3) )
     bed_E = 0d0;  bed_exch = 0d0;  bed_X = 0d0
+    If ( Allocated(bed_gam) ) Deallocate( bed_gam, bed_gbl, bed_seen, bed_tfx, bed_tfz )
+    Allocate( bed_gam(nxg,nzg), bed_gbl(nxg,nzg), bed_seen(nxg,nzg), bed_tfx(nxg,nzg), bed_tfz(nxg,nzg) )
+    bed_gam = 0d0;  bed_gbl = 0d0;  bed_seen = 0d0;  bed_tfx = 0d0;  bed_tfz = 0d0
 
     Do k = 1, nzg
        Do i = 1, nxg
@@ -66,6 +72,9 @@ Contains
           End Select
        End Do
     End Do
+
+    ! ghost and periodic-duplicate columns take the values of the cells they copy
+    Call bed_halo(bed_h)
 
     ! the domain floor stays buried: the first fluid cell of a column has a solid cell below it
     If ( Minval(bed_h(2:nxg-1,2:nzg-1)) <= yg(2) ) Then
@@ -141,6 +150,61 @@ Contains
   End Subroutine write_field_sdf
 
 
+  !> Ghost and periodic-duplicate columns of a cell-centred (x,z) field, by the rules of the 3D scalar halos
+  !  (seam planes from the neighbour ranks, then the periodic wrap of apply_periodic_bc_x/z); x and z periodic
+  Subroutine bed_halo(F)
+
+    Real(Int64), Intent(InOut) :: F(nxg,nzg)
+
+    Integer(Int32) :: up, down, partner
+    Logical :: is_first, is_last
+    Real(Int64) :: sx(nzg), rx(nzg), px(nzg,2), sz(nxg), rz(nxg), pz(nxg,2)
+
+    Call x_halo_neighbors(up, down)
+    rx = F(1,:);  sx = F(nxg-1,:)
+    Call Mpi_sendrecv(sx, nzg, MPI_real8, up, 31, rx, nzg, MPI_real8, down, 31, MPI_COMM_WORLD, istat, ierr)
+    F(1,:) = rx
+    rx = F(nxg,:);  sx = F(2,:)
+    Call Mpi_sendrecv(sx, nzg, MPI_real8, down, 32, rx, nzg, MPI_real8, up, 32, MPI_COMM_WORLD, istat, ierr)
+    F(nxg,:) = rx
+
+    Call z_halo_neighbors(up, down)
+    rz = F(:,1);  sz = F(:,nzg-1)
+    Call Mpi_sendrecv(sz, nxg, MPI_real8, up, 33, rz, nxg, MPI_real8, down, 33, MPI_COMM_WORLD, istat, ierr)
+    F(:,1) = rz
+    rz = F(:,nzg);  sz = F(:,2)
+    Call Mpi_sendrecv(sz, nxg, MPI_real8, down, 34, rz, nxg, MPI_real8, up, 34, MPI_COMM_WORLD, istat, ierr)
+    F(:,nzg) = rz
+
+    Call x_periodic_partner(is_first, is_last, partner)
+    If ( is_first .And. is_last ) Then
+       F(1,:) = F(nxg-2,:);  F(nxg-1,:) = F(2,:);  F(nxg,:) = F(3,:)
+    Else If ( is_first ) Then
+       px(:,1) = F(2,:);  px(:,2) = F(3,:)
+       Call Mpi_sendrecv(px, 2*nzg, MPI_real8, partner, 35, rx, nzg, MPI_real8, partner, 36, MPI_COMM_WORLD, istat, ierr)
+       F(1,:) = rx
+    Else If ( is_last ) Then
+       sx = F(nxg-2,:)
+       Call Mpi_sendrecv(sx, nzg, MPI_real8, partner, 36, px, 2*nzg, MPI_real8, partner, 35, MPI_COMM_WORLD, istat, ierr)
+       F(nxg-1,:) = px(:,1);  F(nxg,:) = px(:,2)
+    End If
+
+    Call z_periodic_partner(is_first, is_last, partner)
+    If ( is_first .And. is_last ) Then
+       F(:,1) = F(:,nzg-2);  F(:,nzg-1) = F(:,2);  F(:,nzg) = F(:,3)
+    Else If ( is_first ) Then
+       pz(:,1) = F(:,2);  pz(:,2) = F(:,3)
+       Call Mpi_sendrecv(pz, 2*nxg, MPI_real8, partner, 37, rz, nxg, MPI_real8, partner, 38, MPI_COMM_WORLD, istat, ierr)
+       F(:,1) = rz
+    Else If ( is_last ) Then
+       sz = F(:,nzg-2)
+       Call Mpi_sendrecv(sz, nxg, MPI_real8, partner, 38, pz, 2*nxg, MPI_real8, partner, 37, MPI_COMM_WORLD, istat, ierr)
+       F(:,nzg-1) = pz(:,1);  F(:,nzg) = pz(:,2)
+    End If
+
+  End Subroutine bed_halo
+
+
   !> Pickup flux E = ws E_s(u*) [m/s] of every column: Garcia and Parker (1991) entrainment, with the bed
   !  friction velocity from the wall-model stress, or morph_ustar_fixed
   Subroutine bed_pickup
@@ -180,18 +244,41 @@ Contains
   End Subroutine bed_accumulate
 
 
-  !> Suspended mass and bed gain in solid volume [m^3], summed over the ranks (both returned on every rank):
-  !  their sum is conserved by the sediment exchange
-  Subroutine bed_budget(Cs, m_susp, m_bed)
+  !> Mean bed height over the unique cells of the whole domain (uniform cells in x and z)
+  Function bed_mean_h() Result(hm)
 
-    Real(Int64), Intent(In)  :: Cs(nxg,nyg,nzg)
-    Real(Int64), Intent(Out) :: m_susp, m_bed
-
-    Integer(Int32) :: i, j, k, ie, ke, partner
+    Real(Int64) :: hm
+    Integer(Int32) :: ie, ke, partner
     Logical :: first_x, last_x, first_z, last_z
     Real(Int64) :: loc(2), glob(2)
 
-    !$acc update host(bed_exch,Cs)
+    Call x_periodic_partner(first_x, last_x, partner)
+    Call z_periodic_partner(first_z, last_z, partner)
+    ie = nxg-1;  ke = nzg-1
+    If ( last_x ) ie = nxg-2
+    If ( last_z ) ke = nzg-2
+    loc(1) = Sum( bed_h(2:ie,2:ke) );  loc(2) = Real( (ie-1)*(ke-1), Int64 )
+    Call MPI_Allreduce(loc, glob, 2, MPI_real8, MPI_SUM, MPI_COMM_WORLD, ierr)
+    hm = glob(1)/glob(2)
+
+  End Function bed_mean_h
+
+
+  !> Suspended mass, bed gain and bed-load layer content in solid volume [m^3], summed over the ranks (returned
+  !  on every rank): their sum is conserved by the sediment exchange; m_h is the bed volume above the datum. Cs absent without the scalar.
+  Subroutine bed_budget(m_susp, m_bed, m_gam, m_h, Cs)
+
+    Real(Int64), Intent(Out) :: m_susp, m_bed, m_gam, m_h
+    Real(Int64), Intent(In), Optional :: Cs(nxg,nyg,nzg)
+
+    Integer(Int32) :: i, j, k, ie, ke, partner
+    Logical :: first_x, last_x, first_z, last_z
+    Real(Int64) :: loc(4), glob(4), da
+
+    !$acc update host(bed_exch)
+    If ( Present(Cs) ) Then
+       !$acc update host(Cs)
+    End If
     ! with a periodic wrap the last cell of the last rank duplicates the first cell (apply_periodic_bc_x/z)
     Call x_periodic_partner(first_x, last_x, partner)
     Call z_periodic_partner(first_z, last_z, partner)
@@ -201,20 +288,25 @@ Contains
     loc = 0d0
     Do k = 2, ke
        Do i = 2, ie
-          loc(2) = loc(2) + bed_exch(i,k)*(x(i)-x(i-1))*(z(k)-z(k-1))
-          Do j = bed_jb(i,k)+1, nyg-1
-             loc(1) = loc(1) + Cs(i,j,k)*(x(i)-x(i-1))*(y(j)-y(j-1))*(z(k)-z(k-1))
-          End Do
+          da = (x(i)-x(i-1))*(z(k)-z(k-1))
+          loc(2) = loc(2) + ( bed_exch(i,k) + bed_gbl(i,k) )*da
+          loc(3) = loc(3) + bed_gam(i,k)*da
+          loc(4) = loc(4) + bed_h(i,k)*da
+          If ( Present(Cs) ) Then
+             Do j = bed_jb(i,k)+1, nyg-1
+                loc(1) = loc(1) + Cs(i,j,k)*da*(y(j)-y(j-1))
+             End Do
+          End If
        End Do
     End Do
-    Call MPI_Allreduce(loc, glob, 2, MPI_real8, MPI_SUM, MPI_COMM_WORLD, ierr)
-    m_susp = glob(1);  m_bed = glob(2)
+    Call MPI_Allreduce(loc, glob, 4, MPI_real8, MPI_SUM, MPI_COMM_WORLD, ierr)
+    m_susp = glob(1);  m_bed = glob(2);  m_gam = glob(3);  m_h = glob(4)
 
   End Subroutine bed_budget
 
 
-  !> Bed state next to a snapshot, as <snapshot>.bed: h, tau_x, tau_z on the SDF layout (global x with ghost
-  !  columns, 3, interior z)
+  !> Bed state next to a snapshot, as <snapshot>.bed: h, tau_x, tau_z, Gam on the SDF layout (global x with
+  !  ghost columns, 4, interior z)
   Subroutine write_bed(snapshot_name)
 
     Character(*), Intent(In) :: snapshot_name
@@ -223,8 +315,9 @@ Contains
 
     If ( morpho_flag < 1 ) Return
     !$acc update host(bed_tx,bed_tz)
-    Allocate( b(nxg,3,nzg) )
-    b(:,1,:) = bed_h;  b(:,2,:) = bed_tx;  b(:,3,:) = bed_tz
+    Call bed_halo(bed_tx);  Call bed_halo(bed_tz)   ! the ghost columns the neighbouring ranks overlap on
+    Allocate( b(nxg,4,nzg) )
+    b(:,1,:) = bed_h;  b(:,2,:) = bed_tx;  b(:,3,:) = bed_tz;  b(:,4,:) = bed_gam
     Call write_field_sdf(snapshot_name//'.bed', b)
     Deallocate( b )
 

@@ -61,6 +61,7 @@
 
 &MORPHO
   morpho_flag = 1,
+  morph_morfac = 0,   ! frozen bed
   morph_init_type = 1,
   morph_h0 = 0.3, morph_bump_h = 0.5,
   morph_bump_x0 = 3.0, morph_bump_z0 = 1.5, morph_bump_sx = 0.6, morph_bump_sz = 0.6,

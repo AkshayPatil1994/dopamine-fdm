@@ -505,6 +505,20 @@ Module global
   Integer(Int32) :: morph_write_sdf = 0
   Integer(Int32) :: morph_refresh_every = 0   ! >0: rebuild the geometry data from the bed every N steps
   Real   (Int64) :: morph_ustar_fixed = 0d0   ! >0: uniform friction velocity [m/s] replacing the wall-model bed stress
+  ! bed transport (Exner): morph_regime 1 subaqueous (Meyer-Peter and Mueller), 2 aeolian (Lettau-type saturated flux)
+  Integer(Int32) :: morph_regime    = 1
+  Integer(Int32) :: morph_aval_iter = 400     ! avalanche relaxation sweeps per update
+  Real   (Int64) :: morph_porosity  = 0.4d0
+  Real   (Int64) :: morph_phi_r     = 33d0    ! angle of repose [deg]
+  Real   (Int64) :: morph_theta_c   = 0.047d0 ! critical Shields number
+  Real   (Int64) :: morph_L_sat     = 0d0     ! saturation length [m]; <= 0: 2 rho_s/rho_f d_s
+  Real   (Int64) :: morph_morfac    = 1d0     ! morphological acceleration factor; 0: frozen bed
+  Real   (Int64) :: morph_ub_fac    = 10d0    ! bed-load speed over the friction velocity
+  Real   (Int64) :: morph_cq        = 2d0     ! aeolian saturated-flux coefficient
+  Real   (Int64) :: morph_deflect   = 0d0     ! transverse-slope deflection of the transport direction
+  Real   (Int64) :: morph_tau_avg   = 0d0     ! relaxation time of the wall-model stress filter [s]; 0: none
+  Real   (Int64) :: morph_gam_init   = 0d0     ! initial bed-load layer content as a fraction of the saturated one (tests)
+  Real   (Int64) :: morph_tau_gain  = 0d0     ! test hook: prescribed stress u*^2 (1 + gain (h - mean h))
   Real   (Int64) :: morph_h0        = 0d0
   Real   (Int64) :: morph_bump_h    = 0d0
   Real   (Int64) :: morph_bump_x0   = 0d0

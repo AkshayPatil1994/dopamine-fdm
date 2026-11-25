@@ -12,7 +12,7 @@ Program dopamine
   Use reynolds_stress_budget
   Use time_stats
   Use probe_output
-  Use morpho_bed, Only : bed_budget
+  Use morpho_exner, Only : morpho_step, morpho_report
   Use morpho_geometry, Only : morpho_refresh_geometry, refresh_wall_s
   Use restart_output, Only : trim_restart_text_files
   Use vof_twofluid, Only : vof_flow_init, compute_time_step_vof
@@ -68,6 +68,8 @@ Program dopamine
      End If
 
      ! accumulate Reynolds stress statistics (no-op when rsb_active==0)
+     If ( morpho_flag >= 1 ) Call morpho_step
+
      If ( morph_refresh_every > 0 ) Then
         If ( Mod(istep, morph_refresh_every) == 0 ) Call morpho_refresh_geometry
      End If
@@ -86,18 +88,7 @@ Program dopamine
 
      Call output_data
 
-     If ( morpho_flag >= 1 .And. sediment_flag >= 1 .And. Mod(istep, nmonitor) == 0 ) Then
-        Block
-           Real(Int64) :: m_susp, m_bed
-           Integer(Int32) :: ibud
-           Call bed_budget(Cscal, m_susp, m_bed)
-           If ( myid == 0 ) Then
-              Open(newunit=ibud, file='morph_budget.dat', position='append', action='write')
-              Write(ibud,'(I8,4ES24.15)') istep, t, m_susp, m_bed, m_susp + m_bed
-              Close(ibud)
-           End If
-        End Block
-     End If
+     If ( morpho_flag >= 1 .And. Mod(istep, nmonitor) == 0 ) Call morpho_report
 
      ! write 2-D slice and 1-D line probes (gated on slice_freq/line_freq)
      Call write_probes

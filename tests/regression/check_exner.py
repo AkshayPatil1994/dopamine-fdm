@@ -1,0 +1,103 @@
+#!/usr/bin/env python3
+"""Single-run checks of the erodible-bed transport (no flow): relax = bed-load layer relaxation and bed/layer
+bookkeeping, wave = kinematic wave speed of a ridge, aval = avalanching to the angle of repose with the bed volume
+conserved, closed = the total sediment budget of a coupled run (bed moving, flips) stays constant. Usage: check_exner.py relax|wave|aval|closed --case-dir D --exe E [--mpirun M] [--np N]"""
+import argparse, glob, os, re, shutil, subprocess, sys, tempfile
+import numpy as np
+
+ap = argparse.ArgumentParser()
+ap.add_argument('what', choices=['relax', 'wave', 'aval', 'closed'])
+ap.add_argument('--case-dir', required=True)
+ap.add_argument('--exe', required=True)
+ap.add_argument('--mpirun', default='mpirun')
+ap.add_argument('--np', type=int, default=2)
+a = ap.parse_args()
+
+txt = open(os.path.join(a.case_dir, 'input_parameters')).read()
+
+
+def run(text):
+    """Run the case with this input; returns (bed array, budget table)."""
+    tmp = tempfile.mkdtemp()
+    open(os.path.join(tmp, 'input_parameters'), 'w').write(text)
+    for sub in ('fields', 'restart'):
+        os.makedirs(os.path.join(tmp, sub))
+    r = subprocess.run([a.mpirun, '-np', str(a.np), os.path.abspath(a.exe)], cwd=tmp, capture_output=True, text=True)
+    if r.returncode:
+        sys.exit('run failed:\n' + r.stdout[-1500:] + r.stderr[-1500:])
+    f = glob.glob(os.path.join(tmp, 'fields', '*.bed'))[-1]
+    nx_, nz_ = [int(re.search(k + r'\s*=\s*(\d+)', text).group(1)) for k in ('nx', 'nz')]
+    out = (np.fromfile(f, dtype='>f8').reshape((nx_ + 1, 4, nz_ - 1), order='F'),
+           np.loadtxt(os.path.join(tmp, 'morph_budget.dat'), ndmin=2))
+    shutil.rmtree(tmp)
+    return out
+
+
+def par(name, default=None):
+    m = re.search(r'\b' + name + r'\s*=\s*([\d.eE+-]+)', txt)
+    if m is None:
+        if default is None:
+            raise KeyError(name)
+        return default
+    return float(m.group(1))
+
+
+nx, nz = int(par('nx')), int(par('nz'))
+Lx, Lz = par('Lx'), par('Lz')
+dx, dz = Lx / (nx - 1), Lz / (nz - 1)
+bed, bud = run(txt)
+# unique cells: file x index 1..nx-2 (the first and last columns are ghost and duplicate), z likewise
+h, gam = [bed[1:nx - 1, c, 1:nz - 2] for c in (0, 3)]
+ok = True
+
+d, rho_s, rho_f, g_ = par('d_s'), par('rho_s', 2650.), par('rho_f', 1000.), 9.81
+p_, th_c, phi_r = par('morph_porosity', 0.4), par('morph_theta_c', 0.047), par('morph_phi_r', 33.)
+Rg = (rho_s / rho_f - 1) * g_ * d
+ust, h0, dt, nst = par('morph_ustar_fixed', 0.), par('morph_h0'), par('dt'), int(par('nsteps'))
+tau0 = ust ** 2
+th = tau0 / Rg
+qsat = 8 * max(th - th_c, 0) ** 1.5 * d * np.sqrt(Rg)
+ub = par('morph_ub_fac', 10.) * np.sqrt(max(tau0, th_c * Rg))
+Lsat = 2 * rho_s / rho_f * d
+
+
+def report(name, val, want, tol):
+    global ok
+    good = abs(val - want) <= tol * abs(want) if want != 0 else abs(val) <= tol
+    ok = ok and good
+    print('%-34s %.8e  expected %.8e  %s' % (name, val, want, 'ok' if good else 'FAIL'))
+
+
+if a.what == 'closed':
+    report('suspended + bed-load + bed, drift', bud[-1, 4] / bud[0, 4] - 1, 0, 1e-11)
+    report('bed volume change vs step 1 (nonzero)', 1.0 if abs(bud[-1, 6]/bud[0, 6] - 1) > 1e-3 else 0.0, 1.0, 0)
+elif a.what == 'relax':
+    rr = 1 / (1 + dt * ub / Lsat)
+    gs = qsat / ub * (1 - rr ** nst)
+    report('layer content Gam', gam.mean(), gs, 1e-6)
+    report('layer uniformity (max-min)/Gam', (gam.max() - gam.min()) / gs, 0, 1e-9)
+    report('bed lowering (1-p) dh / Gam', -(h.mean() - h0) * (1 - p_), gs, 1e-6)
+    report('closed budget (susp+bed+layer)', bud[-1, 4], 0, 1e-15)
+elif a.what == 'aval':
+    tanphi = np.tan(np.radians(phi_r))
+    sx = np.abs(np.roll(h, -1, axis=0) - h).max() / dx
+    sz = np.abs(np.roll(h, -1, axis=1) - h).max() / dz
+    print('max face slope x %.4f z %.4f (tan phi_r %.4f)' % (sx, sz, tanphi))
+    ok = ok and max(sx, sz) <= 1.02 * tanphi
+    report('bed volume change', bud[-1, 6] / bud[0, 6] - 1, 0, 1e-12)
+else:
+    gain, A, x0, sig = par('morph_tau_gain'), par('morph_bump_h'), par('morph_bump_x0'), par('morph_bump_sx')
+    mf, T = par('morph_morfac'), nst * dt
+    dqdh = 12 * (th - th_c) ** 0.5 * d / np.sqrt(Rg) * tau0 * gain
+    c = mf * dqdh / (1 - p_)
+    xg = (np.arange(1, nx - 1) + 0.5) * dx
+    w0 = A * np.exp(-0.5 * ((xg - x0) / sig) ** 2)
+    # control run without the stress feedback: the ridge stays put, so the difference is the transport of the ridge
+    bed0, _ = run(re.sub(r'morph_tau_gain\s*=\s*[\d.eE+-]+', 'morph_tau_gain = 0.0', txt))
+    dh = (bed[1:nx - 1, 0, 1:nz - 2] - bed0[1:nx - 1, 0, 1:nz - 2]).mean(axis=1)
+    xc0 = (xg * w0).sum() / w0.sum()   # about the ridge centre, so the monopole of the spin-up transient drops out
+    report('ridge displacement / (c T)', ((xg - xc0) * dh).sum() / w0.sum() / (c * T), 1.0, 0.05)
+    report('bed volume change (1-p) dV + MORFAC layer', ((bud[-1, 6] - bud[0, 6]) * (1 - p_) + mf * (bud[-1, 5] - bud[0, 5])) / bud[0, 6], 0, 1e-9)
+
+print('PASS' if ok else 'FAIL')
+sys.exit(0 if ok else 1)

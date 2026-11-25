@@ -182,21 +182,32 @@ Suspended-sediment passive scalar with Soulsby (1997) settling. Omit to disable.
 
 ## MORPHO
 
-Erodible bed (work in progress: the bed is frozen so far; with `sediment_flag = 1` the suspended sediment settles onto it and is picked up from it, but the bed height does not change yet). Omit to disable. Needs the staircase IBM with its wall model (`ibm_input_mode >= 1`, `ibm_method = 1`, `ibm_wall_model_flag = 1`); the bed replaces `ibm_sdf_file`.
+Erodible bed on the staircase IBM (`ibm_input_mode >= 1`, `ibm_method = 1`, `ibm_wall_model_flag = 1`), periodic x and z. The bed height `h(x,z)` replaces `ibm_sdf_file`; a cell is solid if its centre lies below `h`, and the geometry data are rebuilt whenever a cell changes phase. The bed must lie above the first cell centre everywhere (the domain floor stays buried; erosion stops there). Omit to disable. Work in progress: the bed transport is driven by the wall-model stress of the flow or by a prescribed one (tests); a restart does not restore the evolving bed yet.
 
 | Parameter | Default | Meaning / how to use |
 |---|---|---|
-| `morpho_flag` | `0` | `1` enable: the bed height `h(x,z)` is the geometry; a cell is solid if its centre lies below `h`. |
+| `morpho_flag` | `0` | `1` enable. |
 | `morph_init_type` | `0` | Initial bed: `0` flat at `morph_h0`, `1` periodic Gaussian bump, `2` step in x of height `morph_bump_h` at `morph_bump_x0`. |
-| `morph_ustar_fixed` | `0.0` | `>0` uniform friction velocity [m/s] replacing the wall-model bed stress in the pickup (tests; the quiescent-column check of the entrainment law). |
 | `morph_h0` | `0.0` | Flat bed height [m]. |
 | `morph_bump_h, morph_bump_x0, morph_bump_z0, morph_bump_sx, morph_bump_sz` | `0, 0, 0, 1, 1` | Gaussian bump height, centre and standard deviations [m]. |
-| `morph_write_sdf` | `0` | `1` write the bed signed distance as `morph_SDF` in the `ibm_sdf_file` layout (reusable by a run without `&MORPHO`). |
-| `morph_refresh_every` | `0` | `>0` rebuild the bed-derived geometry data (`phi`, face masks, hybrid-advection betas, SGS band) every N steps; the cost is printed at the end of the run. Used to test the rebuild before the bed evolves. |
+| `morph_morfac` | `1.0` | Morphological acceleration factor: the bed height changes `morph_morfac` times faster than the sediment exchanges accumulate (the flow, suspended sediment and bed-load layer run in real time). `0` freezes the bed (no transport, the suspended sediment still exchanges with it). Keep the resulting bed speed well below the bed-load speed `u_b`. |
+| `morph_regime` | `1` | Bed-load closure: `1` subaqueous (Meyer-Peter and Müller, `q = 8 (θ-θc)^1.5 d sqrt((s-1) g d)`), `2` aeolian (`q = morph_cq (rho_f/rho_s) u*^3/g (1 - u*t^2/u*^2)`, `u*t^2 = θc (s-1) g d`; set `rho_f` to the air density). |
+| `morph_theta_c` | `0.047` | Critical Shields number (`0.01` is typical for the aeolian regime); raised uphill and lowered downhill with the slope along the transport direction, `θc (cos β + sin β / tan φ_r)`, floor 0.1. |
+| `morph_phi_r` | `33` | Angle of repose [deg]: the slope above which the avalanche moves bed volume downhill (conservative Jacobi sweeps, at most `morph_aval_iter` = `400` per step). |
+| `morph_porosity` | `0.4` | Bed porosity. |
+| `morph_L_sat` | `0` | Saturation length [m] of the bed-load layer; `<= 0` uses `2 (rho_s/rho_f) d_s` (unverified default). |
+| `morph_ub_fac` | `10` | Bed-load speed `u_b = morph_ub_fac sqrt(max(tau, θc (s-1) g d))`. |
+| `morph_cq` | `2` | Aeolian saturated-flux coefficient. |
+| `morph_deflect` | `0` | Deflection of the transport direction by the bed slope, `tau-direction - morph_deflect grad h / sqrt(max(θ, θc))` (to be calibrated). |
+| `morph_tau_avg` | `0` | Relaxation time [s] of the filter applied to the wall-model stress before the bed-load closure (`0` = none). The suspended pickup always uses the instantaneous stress. |
+| `morph_write_sdf` | `0` | `1` write the bed signed distance as `morph_SDF` in the `ibm_sdf_file` layout. |
+| `morph_refresh_every` | `0` | `>0` rebuild the bed-derived geometry data every N steps without a bed change (test of the rebuild; the cost is printed at the end). |
+| `morph_ustar_fixed` | `0` | `>0` uniform friction velocity [m/s] replacing the wall-model stress (tests). |
+| `morph_tau_gain, morph_gam_init` | `0, 0` | Test hooks: stress `u*^2 (1 + gain (h - mean h))` for the kinematic-wave check, and the initial bed-load content as a fraction of the saturated one. |
 
-With `sediment_flag = 1` the faces of the bed carry no scalar flux except the exchange with it: pickup `E = ws E_s(u*)` into the first fluid cell (Garcia and Parker 1991, `E_s` from the bed friction velocity; particle Reynolds number `Rp` from `d_s`, `rho_s`, `rho_f`, `nu`) and settling `ws C` out of it. The exchange of every step is accumulated per column (`bed_exch`, same RK weights as the scalar) and `morph_budget.dat` (every `nmonitor` steps: step, t, suspended volume, bed gain, their sum, conserved to round-off) reports the closure. The bed must lie above the first cell centre everywhere (the domain floor stays buried).
+Sediment model. The bed-load layer content `Γ` [m] obeys `dΓ/dt + div(Γ u_b n) = (q_sat - Γ u_b)/L_sat` (upwind, relaxation implicit), `n` the transport direction; the bed gains `(Γ u_b - q_sat)/L_sat`. With `sediment_flag = 1` the faces of the bed carry no scalar flux except the exchange with it: pickup `E = ws E_s(u*)` into the first fluid cell (Garcia and Parker 1991, `E_s` from the bed friction velocity and the particle Reynolds number from `d_s`, `rho_s`, `rho_f`, `nu`) and settling `ws C` out of it. The bed height changes by `morph_morfac (bed-load gain + suspended gain)/(1 - porosity)`, then avalanches. A cell buried by the bed hands its suspended sediment to the bed; an exposed cell starts at `C = 0`. `morph_budget.dat` (every `nmonitor` steps: step, t, suspended volume, bed gain, suspended + bed + layer, layer content, bed volume above the datum) reports the conservation, exact to round-off for any `morph_morfac`.
 
-Each snapshot also writes `<snapshot>.bed`: `h`, `tau_x`, `tau_z` (kinematic bed shear stress of the wall model on the top face of each column, m²/s²) as a big-endian float64 array of shape (`nx+1`, 3, `nz-1`) in the global-x-with-ghost-columns SDF layout.
+Each snapshot also writes `<snapshot>.bed`: `h`, `tau_x`, `tau_z` (kinematic bed shear stress of the wall model on the top face of each column, m²/s²) and `Γ` as a big-endian float64 array of shape (`nx+1`, 4, `nz-1`) in the global-x-with-ghost-columns SDF layout.
 
 ## BOUSSINESQ
 
