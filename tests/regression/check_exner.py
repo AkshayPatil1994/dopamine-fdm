@@ -72,7 +72,7 @@ def report(name, val, want, tol):
 if a.what == 'ground':
     hfl = h.min()
     dy = par("Ly") / (par("ny") - 1)
-    report("lowest bed vs floor height", hfl, 0.5 * dy + 1e-3 * dy, 1e-2)   # first cell centre + a thousandth of a cell
+    report("lowest bed vs floor height", hfl, 0.5 * dy + 1e-3 * dy, 5e-2)   # first cell centre + a thousandth of a cell; deposit may lie on it
     xg = (np.arange(1, nx - 1) + 0.5) * dx
     w1 = (h - hfl).mean(axis=1)
     A, x0, sig = par('morph_bump_h'), par('morph_bump_x0'), par('morph_bump_sx')

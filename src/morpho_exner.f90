@@ -12,6 +12,7 @@ Module morpho_exner
   Implicit None
 
   Real(Int64), Allocatable, Dimension(:,:) :: qs, ub, vx, vz, dgb, dh   ! work arrays (nxg,nzg)
+  Real(Int64) :: step_wall_s = 0d0   ! accumulated wall time of morpho_step on this rank
   Logical :: floor_warned = .False., flipped_c_synced = .False., first_call = .True.
 
 Contains
@@ -21,7 +22,7 @@ Contains
 
     Integer(Int32) :: i, k, n, nsub, iter, jn, nflip_loc, nflip
     Real(Int64) :: Rg, Lsat, tm, ex, ez, hx, hz, dn, tanb, cosb, ust2, th, thce, fx, fz, dts, a, cmax(1), cmaxg(1), &
-                   dhmax, hfloor, gs, hbar, dhs, dhi, fm, ft, tanphi
+                   dhmax, hfloor, gs, hbar, dhs, dhi, fm, ft, tanphi, tw0
     Real(Int64), Allocatable :: Fxf(:,:), Fzf(:,:), gnew(:,:)
 
     ! wall-model stress, filtered over morph_tau_avg (the closures and, with a filter, the suspended pickup use it)
@@ -37,6 +38,7 @@ Contains
     End If
 
     ! frozen bed (morph_morfac = 0) or before morph_t_start: the suspended exchange of this period does not reach the bed height
+    tw0 = MPI_WTIME()
     If ( morph_morfac <= 0d0 .Or. t < morph_t_start ) Then
        If ( morph_morfac > 0d0 ) Then
           !$acc update host(bed_exch)
@@ -86,14 +88,13 @@ Contains
           cosb = 1d0/Sqrt(1d0 + tanb*tanb)
           thce = morph_theta_c*Max(cosb + tanb*cosb/tanphi, 0.1d0)
           th   = tm/Rg
-          If ( bed_erod(i,k) < 0.5d0 ) Then
-             qs(i,k) = 0d0      ! nothing to entrain from the floor
-          Else If ( morph_regime == 1 ) Then
+          If ( morph_regime == 1 ) Then
              If ( th > thce ) qs(i,k) = 8d0*(th - thce)**1.5d0*d_s*Sqrt(Rg)
           Else
              ust2 = thce*Rg
              If ( tm > ust2 ) qs(i,k) = morph_cq*rho_f/rho_s*tm**1.5d0/grav*(1d0 - ust2/tm)
           End If
+          qs(i,k) = Min( qs(i,k), 0.5d0*bed_erod(i,k)*Lsat )   ! no more than the bed has above the floor
           ub(i,k) = morph_ub_fac*Sqrt(Max(tm, morph_theta_c*Rg))
           vx(i,k) = ub(i,k)*fx;  vz(i,k) = ub(i,k)*fz
        End Do
@@ -199,7 +200,7 @@ Contains
        Call bed_halo(bed_h)
     End Do
 
-    bed_erod = Merge(1d0, 0d0, bed_h > hfloor)
+    bed_erod = Max(bed_h - hfloor, 0d0)*(1d0 - morph_porosity)/(morph_morfac*dt)
     !$acc update device(bed_erod)
 
     ! cells that changed phase: the sediment of a cell buried by the bed joins the bed, the geometry follows
@@ -233,6 +234,7 @@ Contains
        Call morpho_refresh_geometry
     End If
 
+    step_wall_s = step_wall_s + MPI_WTIME() - tw0
     Deallocate( Fxf, Fzf, gnew )
 
   Contains

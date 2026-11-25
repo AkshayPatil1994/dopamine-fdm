@@ -12,7 +12,7 @@ Program dopamine
   Use reynolds_stress_budget
   Use time_stats
   Use probe_output
-  Use morpho_exner, Only : morpho_step, morpho_report
+  Use morpho_exner, Only : morpho_step, morpho_report, step_wall_s
   Use morpho_geometry, Only : morpho_refresh_geometry, refresh_wall_s
   Use restart_output, Only : trim_restart_text_files
   Use vof_twofluid, Only : vof_flow_init, compute_time_step_vof
@@ -102,6 +102,14 @@ Program dopamine
      End If
 
   End Do
+
+  If ( morpho_flag >= 1 ) Then
+     Block
+        Real(Int64) :: tmax
+        Call MPI_Reduce(step_wall_s, tmax, 1, MPI_real8, MPI_MAX, 0, MPI_COMM_WORLD, ierr)
+        If ( myid == 0 ) Write(*,'(A,ES10.3,A)') ' MORPHO: bed update wall time (max over ranks) ', tmax, ' s'
+     End Block
+  End If
 
   If ( morph_refresh_every > 0 ) Then
      Block

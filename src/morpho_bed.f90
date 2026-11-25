@@ -13,7 +13,8 @@ Module morpho_bed
   Real(Int64), Allocatable, Dimension(:,:) :: bed_tx, bed_tz
   ! index of the top solid cell of each column (cells j <= bed_jb are solid)
   Integer(Int32), Allocatable, Dimension(:,:) :: bed_jb
-  ! 1 where the bed can be eroded, 0 on the non-erodible floor (bed at the first cell centre: no pickup there)
+  ! largest erosion rate [m/s of solids] the bed can supply in a step: 0 on the non-erodible floor, limited by the
+  ! sediment left above the floor (so nothing is entrained that the bed does not have)
   Real(Int64), Allocatable, Dimension(:,:) :: bed_erod
   ! suspended-sediment exchange with the bed per unit area [m/s of solids]: pickup bed_E, and the net
   ! deposition (ws C - E) of each scalar RK stage, bed_X(:,:,stage); bed_exch is its time integral [m]
@@ -37,7 +38,7 @@ Contains
   Subroutine bed_stub
 
     Allocate( bed_jb(1,1), bed_E(1,1), bed_X(1,1,3), bed_erod(1,1) )
-    bed_jb = 0;  bed_E = 0d0;  bed_X = 0d0;  bed_erod = 1d0
+    bed_jb = 0;  bed_E = 0d0;  bed_X = 0d0;  bed_erod = Huge(1d0)
     !$acc enter data copyin(bed_jb,bed_E,bed_X,bed_erod)
 
   End Subroutine bed_stub
@@ -102,7 +103,7 @@ Contains
           bed_jb(i,k) = Count( yg(2:nyg-1) < bed_h(i,k) ) + 1
        End Do
     End Do
-    bed_erod = Merge(1d0, 0d0, bed_h > bed_floor_h() )
+    bed_erod = Merge(Huge(1d0), 0d0, bed_h > bed_floor_h() )
     !$acc enter data copyin(bed_jb,bed_E,bed_exch,bed_X,bed_tfx,bed_tfz,bed_erod)
 
   End Subroutine bed_init
@@ -245,7 +246,7 @@ Contains
              Zu = 0.586d0*ustar/wsl*Rp**1.23d0
           End If
           Aeb = 1.3d-7*Zu**5
-          bed_E(i,k) = bed_erod(i,k)*wsl*Aeb/( 1d0 + Aeb/0.3d0 )
+          bed_E(i,k) = Min( wsl*Aeb/( 1d0 + Aeb/0.3d0 ), 0.5d0*bed_erod(i,k) )
        End Do
     End Do
 
