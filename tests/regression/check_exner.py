@@ -6,7 +6,7 @@ import argparse, glob, os, re, shutil, subprocess, sys, tempfile
 import numpy as np
 
 ap = argparse.ArgumentParser()
-ap.add_argument('what', choices=['relax', 'wave', 'aval', 'closed', 'ground', 'body'])
+ap.add_argument('what', choices=['relax', 'wave', 'aval', 'closed', 'ground', 'body', 'bodyfile'])
 ap.add_argument('--case-dir', required=True)
 ap.add_argument('--exe', required=True)
 ap.add_argument('--mpirun', default='mpirun')
@@ -105,6 +105,34 @@ elif a.what == 'aval':
     print('max face slope x %.4f z %.4f (tan phi_r %.4f)' % (sx, sz, tanphi))
     ok = ok and max(sx, sz) <= 1.02 * tanphi
     report('bed volume change', bud[-1, 6] / bud[0, 6] - 1, 0, 1e-12)
+elif a.what == 'bodyfile':
+    # the bodies from an SDF file (written by the solver from the analytic list, morph_write_sdf = 2) give the identical bed
+    tmpA = tempfile.mkdtemp()
+    ta = txt.replace('morpho_flag = 1,', 'morpho_flag = 1, morph_write_sdf = 2,', 1)
+    for sub in ('fields', 'restart'):
+        os.makedirs(os.path.join(tmpA, sub))
+    open(os.path.join(tmpA, 'input_parameters'), 'w').write(ta)
+    r = subprocess.run([a.mpirun, '-np', str(a.np), os.path.abspath(a.exe)], cwd=tmpA, capture_output=True, text=True)
+    if r.returncode or not os.path.exists(os.path.join(tmpA, 'body_SDF')):
+        sys.exit('run A failed:\n' + r.stdout[-1500:] + r.stderr[-1500:])
+    tmpB = tempfile.mkdtemp()
+    for sub in ('fields', 'restart'):
+        os.makedirs(os.path.join(tmpB, sub))
+    shutil.copy(os.path.join(tmpA, 'body_SDF'), os.path.join(tmpB, 'body_SDF'))
+    tb = re.sub(r'morph_nbody\s*=\s*\d+,', "morph_nbody = 0, morph_body_sdf_file = 'body_SDF',", txt)
+    open(os.path.join(tmpB, 'input_parameters'), 'w').write(tb)
+    r = subprocess.run([a.mpirun, '-np', str(a.np), os.path.abspath(a.exe)], cwd=tmpB, capture_output=True, text=True)
+    if r.returncode:
+        sys.exit('run B failed:\n' + r.stdout[-1500:] + r.stderr[-1500:])
+    def last_bed(d):
+        f = sorted(glob.glob(os.path.join(d, 'fields', '*.bed')))[-1]
+        return np.fromfile(f, dtype='>f8').reshape((nx + 1, 10, nz - 1), order='F')
+    bA, bB = last_bed(tmpA), last_bed(tmpB)
+    budA, budB = [np.loadtxt(os.path.join(d, 'morph_budget.dat'), ndmin=2) for d in (tmpA, tmpB)]
+    shutil.rmtree(tmpA);  shutil.rmtree(tmpB)
+    report('bed (all fields), SDF file vs analytic list', np.abs(bA - bB).max(), 0, 1e-14)
+    report('budget, SDF file vs analytic list', np.abs(budA[:, 2:] - budB[:, 2:]).max(), 0, 1e-14)
+    ok = ok and np.abs(bA[:, 0, :] - bA[:, 0, :].min()).max() > 0
 elif a.what == 'body':
     # fixed cylinders in the erodible-bed domain: the bed under a body is frozen (height, stress, layer), sediment is conserved,
     # the flow stays divergence-free, and the bed away from the bodies still evolves

@@ -68,8 +68,8 @@ Contains
                       morph_bump_h, morph_bump_x0, morph_bump_z0, morph_bump_sx, morph_bump_sz, &
                       morph_regime, morph_aval_iter, morph_porosity, morph_phi_r, morph_theta_c, morph_L_sat, morph_morfac, &
                       morph_ub_fac, morph_cq, morph_deflect, morph_tau_avg, morph_tau_gain, morph_gam_init, morph_ks_fac, &
-                      morph_t_start, morph_qb_coef, morph_nbody, morph_body_type, morph_body_id, morph_body_x, morph_body_z, &
-                      morph_body_r, morph_body_hz, morph_body_y0, morph_body_y1
+                      morph_t_start, morph_qb_coef, morph_nbody, morph_body_sdf_file, morph_body_type, morph_body_id, &
+                      morph_body_x, morph_body_z, morph_body_r, morph_body_hz, morph_body_y0, morph_body_y1
 
     Namelist /BOUSSINESQ/ boussinesq_flag, beta_T, T_ref, Pr, Pr_t, &
                            T_bc_bot, T_bc_top, T_wall_bot, T_wall_top, &
@@ -342,6 +342,8 @@ Contains
             Call abort_input( 'ERROR: ibm_method=1 needs an immersed body (ibm_input_mode >= 1)' )
        If ( morph_nbody < 0 .Or. morph_nbody > max_morph_bodies ) &
             Call abort_input( 'ERROR: morph_nbody must be between 0 and 8' )
+       If ( Len_Trim(morph_body_sdf_file) > 0 .And. morpho_flag == 0 ) &
+            Call abort_input( 'ERROR: morph_body_sdf_file needs morpho_flag = 1' )
        If ( morph_nbody > 0 ) Then
           If ( morpho_flag == 0 ) Call abort_input( 'ERROR: morph_nbody > 0 needs morpho_flag = 1' )
           Do ib = 1, morph_nbody
@@ -789,6 +791,7 @@ Contains
     Call Mpi_bcast ( morph_gam_init,       1, MPI_real8,     0, MPI_COMM_WORLD, ierr )
     Call Mpi_bcast ( morph_t_start,        1, MPI_real8,     0, MPI_COMM_WORLD, ierr )
     Call Mpi_bcast ( morph_nbody,          1, MPI_integer,   0, MPI_COMM_WORLD, ierr )
+    Call Mpi_bcast ( morph_body_sdf_file, Len(morph_body_sdf_file), MPI_character, 0, MPI_COMM_WORLD, ierr )
     Call Mpi_bcast ( morph_body_type, max_morph_bodies, MPI_integer, 0, MPI_COMM_WORLD, ierr )
     Call Mpi_bcast ( morph_body_id,   max_morph_bodies, MPI_integer, 0, MPI_COMM_WORLD, ierr )
     Call Mpi_bcast ( morph_body_x,    max_morph_bodies, MPI_real8,   0, MPI_COMM_WORLD, ierr )

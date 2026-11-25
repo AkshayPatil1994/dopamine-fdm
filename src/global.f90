@@ -527,6 +527,7 @@ Module global
   ! vertical extent y0..y1 (default the whole domain), object id for ibm_z0(id) (0: the body number)
   Integer(Int32), Parameter :: max_morph_bodies = 8
   Integer(Int32) :: morph_nbody = 0
+  Character(Len=256) :: morph_body_sdf_file = ''   ! SDF of fixed bodies (phi >= 0 fluid, same layout as ibm_sdf_file), united with the list
   Integer(Int32) :: morph_body_type(max_morph_bodies) = 1
   Integer(Int32) :: morph_body_id(max_morph_bodies) = 0
   Real   (Int64) :: morph_body_x(max_morph_bodies) = 0d0, morph_body_z(max_morph_bodies) = 0d0

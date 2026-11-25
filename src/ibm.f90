@@ -7,7 +7,7 @@ Module ibm
   Use decomp, Only : z_halo_neighbors, x_halo_neighbors, x_periodic_partner, z_periodic_partner
   Use boundary_conditions, Only : exchange_velocity_halos
   Use halo_pad, Only : pad_axis, pad_field, pad_field_dev
-  Use morpho_bed, Only : bed_init, bed_to_phi, write_field_sdf, body_apply_ids
+  Use morpho_bed, Only : bed_init, bed_to_phi, write_field_sdf, body_apply_ids, body_add_field, phi_fix
 
   Implicit None
 
@@ -291,7 +291,6 @@ Contains
 
     Integer(Int32) :: i, j, k
     Logical        :: is_first_x, is_last_x
-    Integer(Int32) :: partner_x
     Integer(Int32) :: objid_max_local, objid_max_global
 
     If (Allocated(phi)) Then
@@ -309,32 +308,22 @@ Contains
 
     If ( morpho_flag >= 1 ) Then
        Call bed_init
+       If ( Len_Trim(morph_body_sdf_file) > 0 ) Then
+          ! fixed bodies from an SDF file (phi >= 0 fluid, bodies only): same ghost planes as the bed-less phi, then the union
+          If ( myid==0 ) Write(*,*) 'IBM: reading the fixed-body SDF from ', Trim(morph_body_sdf_file), '...'
+          Call read_distributed_scalar_field(morph_body_sdf_file, phi)
+          Call fill_phi_ghosts(is_first_x, is_last_x)
+          Call body_add_field(phi)
+       End If
+       If ( morph_write_sdf == 2 .And. Allocated(phi_fix) ) Call write_field_sdf('body_SDF', phi_fix)
        Call bed_to_phi(phi)
        If ( morph_write_sdf == 1 ) Call write_field_sdf('morph_SDF', phi)
     Else
        Call read_distributed_scalar_field(ibm_sdf_file, phi)
     End If
 
-    ! phi ghost BCs at domain boundaries: periodic wrap for periodic x/z, zero-gradient otherwise. Index
-    ! 1/nxg (1/nzg) is a rank seam, already filled from the global file slice, so the Neumann branch skips it
-    ! there. is_first_x/is_last_x are needed by smooth_ibm_corners in either branch.
-    Call x_periodic_partner(is_first_x, is_last_x, partner_x)
-    If ( x_bc_type == 0 ) Then
-       Call phi_wrap_x_host
-    Else
-       If ( is_first_x ) phi(1,:,:)   = phi(2,:,:)
-       If ( is_last_x  ) phi(nxg,:,:) = phi(nxg-1,:,:)
-    End If
-    phi(:,1,:)   = phi(:,2,:)
-    phi(:,nyg,:) = phi(:,nyg-1,:)
-    If ( z_bc_type == 0 ) Then
-       Call phi_wrap_z_host
-    Else
-       phi(:,:,1)   = phi(:,:,2)
-       phi(:,:,nzg) = phi(:,:,nzg-1)
-    End If
-    ! Overwrite interior-rank z ghost planes with actual neighbour values
-    Call exchange_phi_ghost_planes
+    ! phi ghost BCs at domain boundaries (see fill_phi_ghosts); is_first_x/is_last_x are needed by smooth_ibm_corners
+    Call fill_phi_ghosts(is_first_x, is_last_x)
 
     ! Optional SDF corner-rounding (see smooth_ibm): must run before Umask_cc/ghost lists are
     ! derived from phi, so the rounded geometry is what the ghost-cell lists actually see
@@ -373,6 +362,33 @@ Contains
     If ( morpho_flag >= 1 ) Call body_apply_ids(ibm_obj_id)
 
   End Subroutine read_phi_from_sdf_file
+
+  !> Ghost planes of phi: periodic wrap for periodic x/z, zero-gradient otherwise, y wall rows, then the rank-seam planes.
+  !  Index 1/nxg (1/nzg) is a rank seam, already filled from the global file slice, so the Neumann branch skips it there.
+  Subroutine fill_phi_ghosts(is_first_x, is_last_x)
+
+    Logical, Intent(Out) :: is_first_x, is_last_x
+    Integer(Int32) :: partner_x
+
+    Call x_periodic_partner(is_first_x, is_last_x, partner_x)
+    If ( x_bc_type == 0 ) Then
+       Call phi_wrap_x_host
+    Else
+       If ( is_first_x ) phi(1,:,:)   = phi(2,:,:)
+       If ( is_last_x  ) phi(nxg,:,:) = phi(nxg-1,:,:)
+    End If
+    phi(:,1,:)   = phi(:,2,:)
+    phi(:,nyg,:) = phi(:,nyg-1,:)
+    If ( z_bc_type == 0 ) Then
+       Call phi_wrap_z_host
+    Else
+       phi(:,:,1)   = phi(:,:,2)
+       phi(:,:,nzg) = phi(:,:,nzg-1)
+    End If
+    ! Overwrite interior-rank z ghost planes with actual neighbour values
+    Call exchange_phi_ghost_planes
+
+  End Subroutine fill_phi_ghosts
 
   !> Round sharp SDF corners with smooth_ibm Jacobi passes (6-point average) on phi; no-op for smooth_ibm<=0
   !  (default). At a sharp corner the ghost-cell normal is discontinuous and the non-dissipative

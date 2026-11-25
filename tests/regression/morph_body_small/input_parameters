@@ -1,6 +1,6 @@
 ! morph_body_small with a fixed cylinder (radius 0.5 m, mid-domain, through the whole depth) and the bump upstream of it: the bed under the
 ! body must stay frozen (height, stress, layer), the bump erodes and sediment (suspended + bed load + bed) is conserved, the flow stays
-! divergence-free while cells change phase; rank-count, layout and restart parity. check_exner.py body --max-div.
+! divergence-free while cells change phase; rank-count, layout and restart parity. check_exner.py body --max-div; the body has the roughness of the bed so that the SDF-file route (ids 0) equals it (check_exner.py bodyfile).
 
 &DOMAIN
   nx         = 34,
@@ -58,6 +58,7 @@
   ibm_input_mode = 1,
   ibm_method = 1, ibm_pressure = 2, ibm_wall_model_flag = 1,
   ibm_sdf_file = 'SDF_in',
+  ibm_z0(0) = 1.667e-3, ibm_z0(1) = 1.667e-3,
 /
 
 &MORPHO

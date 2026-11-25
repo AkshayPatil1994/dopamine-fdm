@@ -743,6 +743,12 @@ if(Python3_Interpreter_FOUND)
                 --case-dir ${CMAKE_CURRENT_SOURCE_DIR}/tests/regression/morph_exner_small --exe $<TARGET_FILE:dopamine>
                 --mpirun ${TEST_MPIRUN} --np 2)
     foreach(_np 1 2)
+        add_test(NAME morph_body_small_file_np${_np}
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/regression/check_exner.py bodyfile
+                    --case-dir ${CMAKE_CURRENT_SOURCE_DIR}/tests/regression/morph_body_small --exe $<TARGET_FILE:dopamine>
+                    --mpirun ${TEST_MPIRUN} --np ${_np})
+    endforeach()
+    foreach(_np 1 2)
         add_test(NAME morph_body_small_check_np${_np}
             COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/regression/check_exner.py body --max-div 1e-9
                     --case-dir ${CMAKE_CURRENT_SOURCE_DIR}/tests/regression/morph_body_small --exe $<TARGET_FILE:dopamine>

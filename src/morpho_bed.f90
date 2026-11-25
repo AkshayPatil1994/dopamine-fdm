@@ -126,7 +126,7 @@ Contains
   !  with the periodic nearest image so every rank layout sees the same geometry; then the covered columns
   Subroutine body_init
 
-    Integer(Int32) :: i, j, k, n, id, nup, nup_g
+    Integer(Int32) :: i, j, k, n, id
     Real(Int64) :: dxb, dzb, p, pmin
 
     If ( Allocated(phi_fix) ) Deallocate( phi_fix, body_idf )
@@ -157,8 +157,18 @@ Contains
     End Do
     phi_fix(:,1,:) = phi_fix(:,2,:);  phi_fix(:,nyg,:) = phi_fix(:,nyg-1,:)
 
-    ! a body face looking up at fluid that is not the bed (a free horizontal top) would take the settling suspended
-    ! sediment without a deposit store
+    Call body_check_up
+    Call body_dead_update
+
+  End Subroutine body_init
+
+
+  !> A body face looking up at fluid that is not the bed (a free horizontal top) would take the settling suspended sediment
+  !  without a deposit store: not supported with suspended sediment
+  Subroutine body_check_up
+
+    Integer(Int32) :: i, j, k, nup, nup_g
+
     nup = 0
     If ( sediment_flag >= 1 ) Then
        Do k = 2, nzg-1
@@ -175,9 +185,24 @@ Contains
             'with sediment_flag >= 1 only bodies reaching the top of the domain or standing in the bed are supported'
        Call MPI_Abort(MPI_COMM_WORLD, 1, ierr)
     End If
+
+  End Subroutine body_check_up
+
+
+  !> Union of a fixed-body signed distance read from a file (ghost planes already filled) with the bodies so far
+  Subroutine body_add_field(ph)
+
+    Real(Int64), Intent(In) :: ph(nxg,nyg,nzg)
+
+    If ( .Not. Allocated(phi_fix) ) Then
+       Allocate( phi_fix(nxg,nyg,nzg), body_idf(nxg,nyg,nzg) )
+       phi_fix = 1d30;  body_idf = 0d0
+    End If
+    phi_fix = Min( phi_fix, ph )
+    Call body_check_up
     Call body_dead_update
 
-  End Subroutine body_init
+  End Subroutine body_add_field
 
 
   !> Columns whose bed is covered by a body: the cell above the top solid cell of the bed belongs to a body. They carry no
