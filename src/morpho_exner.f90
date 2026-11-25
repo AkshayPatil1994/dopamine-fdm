@@ -20,9 +20,9 @@ Contains
   !> One flow step of the bed: closures from the bed stress, Gam transport, h update, avalanche, flips
   Subroutine morpho_step
 
-    Integer(Int32) :: i, k, n, nsub, iter, jn, nflip_loc, nflip
+    Integer(Int32) :: i, k, n, nsub, iter, jn, nflip_loc, nflip, ie, ke
     Real(Int64) :: Rg, Lsat, tm, ex, ez, hx, hz, dn, tanb, cosb, ust2, th, thce, fx, fz, dts, a, cmax(1), cmaxg(1), &
-                   dhmax, hfloor, gs, hbar, dhs, dhi, fm, ft, tanphi, tw0
+                   dhmax, hfloor, gs, hbar, dhs, dhi, fm, ft, tanphi, tw0, vc, va, fs
     Real(Int64), Allocatable :: Fxf(:,:), Fzf(:,:), gnew(:,:)
 
     ! wall-model stress, filtered over morph_tau_avg (the closures and, with a filter, the suspended pickup use it)
@@ -164,15 +164,30 @@ Contains
           bed_seen_g(i,k) = bed_seen_g(i,k) + fm*(bed_gbl(i,k) + bed_gam(i,k) - bed_seen_g(i,k))
           dhs = Max(dhs, fm*Abs(dhi))
           bed_h(i,k) = bed_h(i,k) + fm*dhi
-          If ( bed_h(i,k) < hfloor ) Then
-             bed_h(i,k) = hfloor
-             If ( .Not. floor_warned ) Then
-                Write(*,'(A,I0)') ' WARNING: the bed reached the buried floor, erosion stops there (step ', istep
-                floor_warned = .True.
-             End If
-          End If
        End Do
     End Do
+
+    ! the floor cannot be eroded: what the flux divergence would take below it is taken from the bed above the floor
+    ! instead (every column in proportion to its height above it), so no sediment appears
+    Call bed_unique_range(ie, ke)
+    vc = 0d0;  va = 0d0
+    Do k = 2, ke
+       Do i = 2, ie
+          If ( bed_h(i,k) < hfloor ) vc = vc + (hfloor - bed_h(i,k))
+          If ( bed_h(i,k) > hfloor ) va = va + (bed_h(i,k) - hfloor)
+       End Do
+    End Do
+    cmax(1) = vc;  Call MPI_Allreduce(cmax, cmaxg, 1, MPI_real8, MPI_SUM, MPI_COMM_WORLD, ierr);  vc = cmaxg(1)
+    cmax(1) = va;  Call MPI_Allreduce(cmax, cmaxg, 1, MPI_real8, MPI_SUM, MPI_COMM_WORLD, ierr);  va = cmaxg(1)
+    If ( vc > 0d0 ) Then
+       If ( .Not. floor_warned ) Then
+          Write(*,'(A,I0)') ' WARNING: erosion reached the floor, the shortfall is taken from the bed above it (step ', istep
+          floor_warned = .True.
+       End If
+       fs = Max(1d0 - vc/Max(va, 1d-300), 0d0)
+       Where ( bed_h > hfloor ) bed_h = hfloor + (bed_h - hfloor)*fs
+       Where ( bed_h < hfloor ) bed_h = hfloor
+    End If
     Call bed_halo(bed_h);  Call bed_halo(bed_gbl)
 
     ! time step cap of the next step: the bed moves at most a quarter cell

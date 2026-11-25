@@ -83,6 +83,7 @@ if a.what == 'ground':
     print('bump centroid shift %.4f m (must be > 0)' % shift)
     ok = ok and shift > 0
     report('closed budget (bed + layer)', bud[-1, 4] - bud[0, 4], 0, 1e-15)
+    report('bed volume change (nothing created at the floor)', (bud[-1, 6] - bud[0, 6]) / bud[0, 6], 0, 1e-9)
 elif a.what == 'closed':
     report('suspended + bed-load + bed, drift', bud[-1, 4] / bud[0, 4] - 1, 0, 1e-11)
     if a.max_div is not None:

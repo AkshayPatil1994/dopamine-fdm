@@ -268,6 +268,22 @@ Contains
   End Subroutine bed_accumulate
 
 
+  !> Last unique interior column in x and z of this rank (the last cell of the last rank duplicates the first)
+  Subroutine bed_unique_range(ie, ke)
+
+    Integer(Int32), Intent(Out) :: ie, ke
+    Integer(Int32) :: partner
+    Logical :: first_x, last_x, first_z, last_z
+
+    Call x_periodic_partner(first_x, last_x, partner)
+    Call z_periodic_partner(first_z, last_z, partner)
+    ie = nxg-1;  ke = nzg-1
+    If ( last_x ) ie = nxg-2
+    If ( last_z ) ke = nzg-2
+
+  End Subroutine bed_unique_range
+
+
   !> Mean bed height over the unique cells of the whole domain (uniform cells in x and z)
   Function bed_mean_h() Result(hm)
 
