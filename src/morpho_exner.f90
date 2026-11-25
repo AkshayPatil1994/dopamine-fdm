@@ -21,14 +21,27 @@ Contains
 
     Integer(Int32) :: i, k, n, nsub, iter, jn, nflip_loc, nflip
     Real(Int64) :: Rg, Lsat, tm, ex, ez, hx, hz, dn, tanb, cosb, ust2, th, thce, fx, fz, dts, a, cmax(1), cmaxg(1), &
-                   dhmax, hfloor, gs, hbar, dhs, dhi, fm
+                   dhmax, hfloor, gs, hbar, dhs, dhi, fm, ft
     Real(Int64), Allocatable :: Fxf(:,:), Fzf(:,:), gnew(:,:)
+
+    ! wall-model stress, filtered over morph_tau_avg (the closures and, with a filter, the suspended pickup use it)
+    If ( morph_ustar_fixed <= 0d0 ) Then
+       !$acc update host(bed_tx,bed_tz)
+       a = 1d0
+       If ( morph_tau_avg > 0d0 ) a = Min(dt/morph_tau_avg, 1d0)
+       bed_tfx(2:nxg-1,2:nzg-1) = bed_tfx(2:nxg-1,2:nzg-1) + a*(bed_tx(2:nxg-1,2:nzg-1) - bed_tfx(2:nxg-1,2:nzg-1))
+       bed_tfz(2:nxg-1,2:nzg-1) = bed_tfz(2:nxg-1,2:nzg-1) + a*(bed_tz(2:nxg-1,2:nzg-1) - bed_tfz(2:nxg-1,2:nzg-1))
+       If ( morph_tau_avg > 0d0 ) Then
+          !$acc update device(bed_tfx,bed_tfz)
+       End If
+    End If
 
     ! frozen bed (morph_morfac = 0) or before morph_t_start: the suspended exchange of this period does not reach the bed height
     If ( morph_morfac <= 0d0 .Or. t < morph_t_start ) Then
        If ( morph_morfac > 0d0 ) Then
           !$acc update host(bed_exch)
           bed_seen = bed_exch
+          bed_seen_g = bed_gbl
        End If
        Return
     End If
@@ -38,15 +51,12 @@ Contains
     End If
     Allocate( Fxf(nxg,nzg), Fzf(nxg,nzg), gnew(nxg,nzg) )
 
-    !$acc update host(bed_tx,bed_tz,bed_exch)
+    !$acc update host(bed_exch)
     hbar = 0d0
     If ( morph_tau_gain /= 0d0 ) hbar = bed_mean_h()
     Rg   = (rho_s/rho_f - 1d0)*grav*d_s
     Lsat = morph_L_sat
     If ( Lsat <= 0d0 ) Lsat = 2d0*rho_s/rho_f*d_s
-    a = 1d0
-    If ( morph_tau_avg > 0d0 ) a = Min(dt/morph_tau_avg, 1d0)
-
     ! closures per column: stress, transport direction, saturated flux, bed-load speed
     qs = 0d0;  ub = 0d0;  vx = 0d0;  vz = 0d0
     Do k = 2, nzg-1
@@ -54,9 +64,6 @@ Contains
           If ( morph_ustar_fixed > 0d0 ) Then
              bed_tfx(i,k) = morph_ustar_fixed**2*Max(1d0 + morph_tau_gain*(bed_h(i,k) - hbar), 0d0)
              bed_tfz(i,k) = 0d0
-          Else
-             bed_tfx(i,k) = bed_tfx(i,k) + a*(bed_tx(i,k) - bed_tfx(i,k))
-             bed_tfz(i,k) = bed_tfz(i,k) + a*(bed_tz(i,k) - bed_tfz(i,k))
           End If
           tm = Sqrt(bed_tfx(i,k)**2 + bed_tfz(i,k)**2)
           ex = 1d0;  ez = 0d0
@@ -95,6 +102,7 @@ Contains
           bed_gam = morph_gam_init*qs/Max(ub, 1d-30)
           bed_gbl = bed_gbl - bed_gam
           Call bed_halo(bed_gam);  Call bed_halo(bed_gbl)
+          bed_seen_g = bed_gbl
        End If
        first_call = .False.
     End If
@@ -132,16 +140,23 @@ Contains
 
     ! bed height: bed-load and suspended gain, scaled by the morphological factor
     hfloor = yg(2) + 1d-6*(y(2) - y(1))
+    ! with a filter time the pending gain reaches the height over morph_tau_avg: the turbulent noise of the exchange is
+    ! averaged before MORFAC multiplies it
+    ft = 1d0
+    If ( morph_tau_avg > 0d0 ) ft = Min(dt/morph_tau_avg, 1d0)
     dhs = 0d0
     Do k = 2, nzg-1
        Do i = 2, nxg-1
-          gs = bed_exch(i,k) - bed_seen(i,k)
-          bed_seen(i,k) = bed_exch(i,k)
           bed_gbl(i,k) = bed_gbl(i,k) + dgb(i,k)
-          ! where the accelerated change would exceed a quarter cell the factor is reduced (down to the real rate)
-          dhi = (dgb(i,k) + gs)/(1d0 - morph_porosity)
-          fm  = morph_morfac
-          If ( fm*Abs(dhi) > 0.25d0*dymin ) fm = Max(1d0, 0.25d0*dymin/Abs(dhi))
+          ! gain not yet in the bed height (real volume per area); a fraction of it (dt/morph_tau_avg, at most a quarter cell
+          ! of accelerated change) reaches the height each step and the rest stays pending, so the height follows MORFAC
+          ! times the gain without bias
+          gs = (bed_exch(i,k) - bed_seen(i,k)) + (bed_gbl(i,k) - bed_seen_g(i,k))
+          dhi = morph_morfac*gs/(1d0 - morph_porosity)
+          fm = ft
+          If ( fm*Abs(dhi) > 0.25d0*dymin ) fm = 0.25d0*dymin/Abs(dhi)
+          bed_seen(i,k) = bed_seen(i,k) + fm*(bed_exch(i,k) - bed_seen(i,k))
+          bed_seen_g(i,k) = bed_seen_g(i,k) + fm*(bed_gbl(i,k) - bed_seen_g(i,k))
           dhs = Max(dhs, fm*Abs(dhi))
           bed_h(i,k) = bed_h(i,k) + fm*dhi
           If ( bed_h(i,k) < hfloor ) Then
@@ -190,12 +205,10 @@ Contains
              nflip_loc = nflip_loc + 1
              If ( sediment_flag >= 1 .And. jn > bed_jb(i,k) ) Then
                 If ( .Not. flipped_c_synced ) Call sync_c_host
-                ! at its real volume: it joins bed_exch and the bed height at once, not through the MORFAC-scaled gain
+                ! it joins the exchange like any deposit (scaled by MORFAC when it reaches the height, as the pickup that
+                ! put it into suspension was)
                 Do n = bed_jb(i,k)+1, jn
-                   gs = Cscal(i,n,k)*(y(n) - y(n-1))
-                   bed_exch(i,k) = bed_exch(i,k) + gs
-                   bed_seen(i,k) = bed_seen(i,k) + gs
-                   bed_h(i,k) = bed_h(i,k) + gs/(1d0 - morph_porosity)
+                   bed_exch(i,k) = bed_exch(i,k) + Cscal(i,n,k)*(y(n) - y(n-1))
                    Cscal(i,n,k) = 0d0
                 End Do
              End If

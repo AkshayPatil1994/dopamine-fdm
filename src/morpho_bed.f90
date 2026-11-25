@@ -17,8 +17,8 @@ Module morpho_bed
   ! deposition (ws C - E) of each scalar RK stage, bed_X(:,:,stage); bed_exch is its time integral [m]
   Real(Int64), Allocatable, Dimension(:,:)   :: bed_E, bed_exch
   ! bed-load layer: Gam = solid volume in motion per area [m], bed_gbl = its time-integrated gain of the bed [m],
-  ! bed_seen = part of bed_exch already passed to the bed height, bed_tfx/tfz = filtered wall-model stress
-  Real(Int64), Allocatable, Dimension(:,:)   :: bed_gam, bed_gbl, bed_seen, bed_tfx, bed_tfz
+  ! bed_seen, bed_seen_g = part of bed_exch, bed_gbl already passed to the bed height, bed_tfx/tfz = filtered wall-model stress
+  Real(Int64), Allocatable, Dimension(:,:)   :: bed_gam, bed_gbl, bed_seen, bed_seen_g, bed_tfx, bed_tfz
   Logical :: bed_restarted = .False.   ! the bed state came from the restart file
   Real(Int64), Allocatable, Dimension(:,:,:) :: bed_X
 
@@ -50,14 +50,14 @@ Contains
     bed_tx = 0d0;  bed_tz = 0d0
     !$acc enter data copyin(bed_tx,bed_tz)
     If ( Allocated(bed_jb) ) Then
-       !$acc exit data delete(bed_jb,bed_E,bed_exch,bed_X)
+       !$acc exit data delete(bed_jb,bed_E,bed_exch,bed_X,bed_tfx,bed_tfz)
        Deallocate( bed_jb, bed_E, bed_exch, bed_X )
     End If
     Allocate( bed_jb(nxg,nzg), bed_E(nxg,nzg), bed_exch(nxg,nzg), bed_X(nxg,nzg,3) )
     bed_E = 0d0;  bed_exch = 0d0;  bed_X = 0d0
-    If ( Allocated(bed_gam) ) Deallocate( bed_gam, bed_gbl, bed_seen, bed_tfx, bed_tfz )
-    Allocate( bed_gam(nxg,nzg), bed_gbl(nxg,nzg), bed_seen(nxg,nzg), bed_tfx(nxg,nzg), bed_tfz(nxg,nzg) )
-    bed_gam = 0d0;  bed_gbl = 0d0;  bed_seen = 0d0;  bed_tfx = 0d0;  bed_tfz = 0d0
+    If ( Allocated(bed_gam) ) Deallocate( bed_gam, bed_gbl, bed_seen, bed_seen_g, bed_tfx, bed_tfz )
+    Allocate( bed_gam(nxg,nzg), bed_gbl(nxg,nzg), bed_seen(nxg,nzg), bed_seen_g(nxg,nzg), bed_tfx(nxg,nzg), bed_tfz(nxg,nzg) )
+    bed_gam = 0d0;  bed_gbl = 0d0;  bed_seen = 0d0;  bed_seen_g = 0d0;  bed_tfx = 0d0;  bed_tfz = 0d0
 
     Do k = 1, nzg
        Do i = 1, nxg
@@ -88,7 +88,7 @@ Contains
           bed_jb(i,k) = Count( yg(2:nyg-1) < bed_h(i,k) ) + 1
        End Do
     End Do
-    !$acc enter data copyin(bed_jb,bed_E,bed_exch,bed_X)
+    !$acc enter data copyin(bed_jb,bed_E,bed_exch,bed_X,bed_tfx,bed_tfz)
 
   End Subroutine bed_init
 
@@ -213,12 +213,15 @@ Contains
 
     Integer(Int32) :: i, k
     Real(Int64) :: ustar, Rp, Zu, Aeb
+    Logical :: filt_pick
 
     Rp = Sqrt( (rho_s/rho_f - 1d0)*grav*d_s )*d_s/nu
-    !$acc parallel loop collapse(2) private(ustar,Zu,Aeb) present(bed_tx,bed_tz,bed_E)
+    filt_pick = ( morph_tau_avg > 0d0 )
+    !$acc parallel loop collapse(2) private(ustar,Zu,Aeb) present(bed_tx,bed_tz,bed_tfx,bed_tfz,bed_E)
     Do k = 2, nzg-1
        Do i = 2, nxg-1
           ustar = Sqrt( Sqrt( bed_tx(i,k)**2 + bed_tz(i,k)**2 ) )
+          If ( filt_pick ) ustar = Sqrt( Sqrt( bed_tfx(i,k)**2 + bed_tfz(i,k)**2 ) )
           If ( morph_ustar_fixed > 0d0 ) ustar = morph_ustar_fixed
           If ( Rp > 3.5d0 ) Then
              Zu = ustar/ws*Rp**0.6d0
@@ -307,9 +310,9 @@ Contains
   End Subroutine bed_budget
 
 
-  !> Bed state next to a snapshot, as <snapshot>.bed (global x with ghost columns, 9 fields, interior z, the SDF
-  !  layout, big-endian): h, tau_x, tau_z, Gam, then the restart state bed_exch, bed_gbl, bed_seen and the
-  !  filtered stress
+  !> Bed state next to a snapshot, as <snapshot>.bed (global x with ghost columns, 10 fields, interior z, the SDF
+  !  layout, big-endian): h, tau_x, tau_z, Gam, then the restart state bed_exch, bed_gbl, bed_seen, bed_seen_g and
+  !  the filtered stress
   Subroutine write_bed(snapshot_name)
 
     Character(*), Intent(In) :: snapshot_name
@@ -320,10 +323,11 @@ Contains
     !$acc update host(bed_tx,bed_tz,bed_exch)
     ! the ghost columns the ranks overlap on
     Call bed_halo(bed_tx);  Call bed_halo(bed_tz);  Call bed_halo(bed_exch);  Call bed_halo(bed_seen)
-    Call bed_halo(bed_tfx);  Call bed_halo(bed_tfz)
-    Allocate( b(nxg,9,nzg) )
+    Call bed_halo(bed_tfx);  Call bed_halo(bed_tfz);  Call bed_halo(bed_seen_g)
+    Allocate( b(nxg,10,nzg) )
     b(:,1,:) = bed_h;  b(:,2,:) = bed_tx;  b(:,3,:) = bed_tz;  b(:,4,:) = bed_gam
     b(:,5,:) = bed_exch;  b(:,6,:) = bed_gbl;  b(:,7,:) = bed_seen;  b(:,8,:) = bed_tfx;  b(:,9,:) = bed_tfz
+    b(:,10,:) = bed_seen_g
     Call write_field_sdf(snapshot_name//'.bed', b)
     Deallocate( b )
 
@@ -340,14 +344,14 @@ Contains
     If ( myid == 0 ) Inquire( file=Trim(Adjustl(filein))//'.bed', exist=have )
     Call Mpi_bcast( have, 1, MPI_logical, 0, MPI_COMM_WORLD, ierr )
     If ( .Not. have ) Return
-    Allocate( b(nxg,9,nzg) )
+    Allocate( b(nxg,10,nzg) )
     b = 0d0
     Call read_field_sdf(Trim(Adjustl(filein))//'.bed', b)
     bed_h = b(:,1,:);  bed_gam = b(:,4,:);  bed_exch = b(:,5,:);  bed_gbl = b(:,6,:);  bed_seen = b(:,7,:)
-    bed_tfx = b(:,8,:);  bed_tfz = b(:,9,:)
+    bed_tfx = b(:,8,:);  bed_tfz = b(:,9,:);  bed_seen_g = b(:,10,:)
     Deallocate( b )
     Call bed_halo(bed_h);  Call bed_halo(bed_gam);  Call bed_halo(bed_exch);  Call bed_halo(bed_gbl)
-    Call bed_halo(bed_seen);  Call bed_halo(bed_tfx);  Call bed_halo(bed_tfz)
+    Call bed_halo(bed_seen);  Call bed_halo(bed_tfx);  Call bed_halo(bed_tfz);  Call bed_halo(bed_seen_g)
     bed_restarted = .True.
 
   End Subroutine read_bed
