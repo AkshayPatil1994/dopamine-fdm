@@ -84,6 +84,7 @@ Single-run analytic gates on a quiescent column or with a prescribed stress (`te
 | Kinematic wave: ridge translates at `MORFAC (dq/dh)/(1-p)` | `morph_wave_small` | 0.8 % |
 | Avalanche to the angle of repose, bed volume conserved | `morph_aval_small` | slope = tan 33 deg, volume to 1e-16 |
 | Bump on a non-erodible floor: nothing entrained from the floor, bump moves downstream, sediment conserved | `morph_ground_small` | budget to 1e-17 |
+| Fixed cylinder in the bed domain: the bed under it frozen (height, stress, layer exactly), sediment conserved, divergence-free, bed elsewhere evolving; the bodies from an SDF file give the identical bed | `morph_body_small` (`check_exner.py body`, `bodyfile`) | exact (0), budget 1e-15 |
 | Suspended + bed-load + bed sediment conserved with a moving bed and cells changing phase (`ibm_pressure = 2`, divergence 1e-13) | `morph_exner_small`, `morph_exner_p2_small` | 1e-15 |
 
 Rank-count and layout parity (fields and the `.bed` file), restart equality and CPU-vs-GPU parity are part of the regression suite (A.1). Not validated: the coefficients of the Garcia and Parker law below `Rp = 3.5`, the saturation-length defaults, the aeolian flux coefficient and the slope deflection (see `morph_*` in the Input-Parameters `&MORPHO` section), and dune migration against measurements.

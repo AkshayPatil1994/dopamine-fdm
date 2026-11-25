@@ -896,7 +896,24 @@ divergence next to a moving bed grows.
 * **Periodic duplicates:** with periodic $x$ and $z$ the last cell of the last rank duplicates the first; every global sum skips it and every 2D update copies it. The 2D fields have their own halo exchange (`bed_halo`) across ranks and the periodic wrap.
 * **GPU:** the flow, scalar and masks run on the device; the 2D bed update and the geometry rebuild run on the host once per flow step (measured 4 to 20 ms per step at $0.9\cdot10^6$ cells in an aeolian run; piles with steep slopes cost more because of the avalanche sweeps). Results agree between the CPU and GPU builds (regression parity cases).
 
-### 14.9 Limitations
+### 14.9 Fixed solid bodies in the bed domain
+
+Piles, piers or boxes are added to the geometry as a second, static signed distance $\phi_\mathrm{fix}$ (an analytic list of cylinders
+and boxes in `&MORPHO`, and/or an SDF file), and the staircase geometry is the union $\phi=\min(\phi_\mathrm{bed},\phi_\mathrm{fix})$
+(only the sign matters for the masks, the projection, the advection coefficients and the SGS band, which are rebuilt from $\phi$
+with the bed as before). Body cells carry their own object id (`ibm_z0(id)`; the bed is id 0), so the wall model gives the body its
+own roughness, and the viscous stress override on body faces is the same face-based one as for any immersed body.
+
+A column is *covered* (`bed_dead`) when the cell just above its bed top belongs to a body. Its bed has no fluid face: the bed stress
+is zero (`bed_stress_extract`), nothing is entrained, the bed-load flux across its faces is zero (the layer stops at the body like at
+a wall and deposits in the open column next to it), the slope used by the closures uses the column's own height across a covered
+neighbour, the avalanche treats it as a wall, and its height is skipped by the height update and the floor correction; the height
+stays as it was and still counts in the sediment budget, so the closure is exact. The mask is recomputed whenever a cell flips
+(a bed that scours under a body hanging above it frees the column, a bed that rises to a body covers it).
+The scalar faces next to any solid cell are closed (identical to the bed rule where there is no body); a body face looking up into the
+fluid is rejected when suspended sediment is on, since settling sediment would have no deposit store there.
+
+### 14.10 Limitations
 
 Single-phase, periodic in $x$ and $z$, staircase bed (a bed feature needs of the order of ten cells in height to be resolved),
 one grain size, a bed-load layer closed by a saturation length rather than resolved saltation, and transport coefficients that
