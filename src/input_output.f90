@@ -68,7 +68,7 @@ Contains
                       morph_bump_h, morph_bump_x0, morph_bump_z0, morph_bump_sx, morph_bump_sz, &
                       morph_regime, morph_aval_iter, morph_porosity, morph_phi_r, morph_theta_c, morph_L_sat, morph_morfac, &
                       morph_ub_fac, morph_cq, morph_deflect, morph_tau_avg, morph_tau_gain, morph_gam_init, morph_ks_fac, &
-                      morph_t_start
+                      morph_t_start, morph_qb_coef
 
     Namelist /BOUSSINESQ/ boussinesq_flag, beta_T, T_ref, Pr, Pr_t, &
                            T_bc_bot, T_bc_top, T_wall_bot, T_wall_top, &
@@ -768,6 +768,7 @@ Contains
     Call Mpi_bcast ( morph_morfac,         1, MPI_real8,     0, MPI_COMM_WORLD, ierr )
     Call Mpi_bcast ( morph_ub_fac,         1, MPI_real8,     0, MPI_COMM_WORLD, ierr )
     Call Mpi_bcast ( morph_cq,             1, MPI_real8,     0, MPI_COMM_WORLD, ierr )
+    Call Mpi_bcast ( morph_qb_coef,        1, MPI_real8,     0, MPI_COMM_WORLD, ierr )
     Call Mpi_bcast ( morph_deflect,        1, MPI_real8,     0, MPI_COMM_WORLD, ierr )
     Call Mpi_bcast ( morph_tau_avg,        1, MPI_real8,     0, MPI_COMM_WORLD, ierr )
     Call Mpi_bcast ( morph_tau_gain,       1, MPI_real8,     0, MPI_COMM_WORLD, ierr )

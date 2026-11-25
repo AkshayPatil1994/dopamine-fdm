@@ -518,6 +518,7 @@ Module global
   Real   (Int64) :: morph_morfac    = 1d0     ! morphological acceleration factor; 0: frozen bed
   Real   (Int64) :: morph_ub_fac    = 10d0    ! bed-load speed over the friction velocity
   Real   (Int64) :: morph_cq        = 2d0     ! aeolian saturated-flux coefficient
+  Real   (Int64) :: morph_qb_coef   = 8d0     ! subaqueous bed-load coefficient q = coef (theta-theta_c)^1.5 d sqrt(Rg)
   Real   (Int64) :: morph_deflect   = 0d0     ! transverse-slope deflection of the transport direction
   Real   (Int64) :: morph_tau_avg   = 0d0     ! relaxation time of the wall-model stress filter [s]; 0: none
   Real   (Int64) :: morph_gam_init   = 1d0     ! initial bed-load layer content as a fraction of the saturated one (0: spin-up from the bed)

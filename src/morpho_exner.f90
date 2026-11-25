@@ -89,7 +89,7 @@ Contains
           thce = morph_theta_c*Max(cosb + tanb*cosb/tanphi, 0.1d0)
           th   = tm/Rg
           If ( morph_regime == 1 ) Then
-             If ( th > thce ) qs(i,k) = 8d0*(th - thce)**1.5d0*d_s*Sqrt(Rg)
+             If ( th > thce ) qs(i,k) = morph_qb_coef*(th - thce)**1.5d0*d_s*Sqrt(Rg)
           Else
              ust2 = thce*Rg
              If ( tm > ust2 ) qs(i,k) = morph_cq*rho_f/rho_s*tm**1.5d0/grav*(1d0 - ust2/tm)
