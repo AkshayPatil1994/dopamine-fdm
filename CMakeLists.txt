@@ -513,7 +513,7 @@ add_test(NAME vof_advect_prescribed COMMAND $<TARGET_FILE:test_vof_advect>)
 #   ibm_wm_small   ibm_small with the IBM wall model on (ibm_wall_model_flag=1)
 #   morph_bed_small ibm_stair_small with the bed built in the solver from a &MORPHO Gaussian bump (no SDF file)
 #   morph_sed_small morph_bed_small + suspended sediment exchanging with the bed (settling, Garcia-Parker pickup)
-#   morph_exner_small morph_sed_small with the bed evolving (bed load, avalanche, cells changing phase; no restart test yet)
+#   morph_exner_small morph_sed_small with the bed evolving (bed load, avalanche, cells changing phase)
 #   rsb_small      chan_les_small + Reynolds-stress-budget statistics (stats/rsb_*.bin compared too)
 #   tavg_small     bouss_small + on-the-fly time-averaged statistics incl. T (fields/tavg.20 compared too)
 #   chunk_small    bouss_small + chunked_snapshot box across the rank seams (fields/*Block.20 compared too)
@@ -617,9 +617,7 @@ if(Python3_Interpreter_FOUND)
             endif()
         endforeach()
 
-        # hot-start restart reproduces an uninterrupted run (all field blocks incl. scalars), at np=1 and np=N; the evolving bed
-        # (morph_exner_small) is not restored by a restart yet
-        if(NOT case STREQUAL "morph_exner_small")
+        # hot-start restart reproduces an uninterrupted run (all field blocks incl. scalars), at np=1 and np=N
         foreach(_np 1 ${TEST_PARITY_NPROCS})
             set(_rtol 1e-12)
             add_test(NAME ${case}_${_kind}_restart_np${_np}
@@ -631,7 +629,6 @@ if(Python3_Interpreter_FOUND)
                     ENVIRONMENT "LD_LIBRARY_PATH=${TEST_LD_LIBRARY_PATH}:$ENV{LD_LIBRARY_PATH}")
             endif()
         endforeach()
-        endif()
         if(ENABLE_GPU AND CPU_REFERENCE_EXE AND NOT case STREQUAL "sem_inflow_small")
             set(_ref_mpirun ${TEST_MPIRUN})
             if(CPU_REFERENCE_MPIRUN)

@@ -96,6 +96,9 @@ def main():
         wmf = os.path.join(tmp, 'fields', f'{fileout}.{n}.wmf')   # wall-model filter state next to the snapshot
         if os.path.exists(wmf):
             shutil.copy(wmf, os.path.join(tmp, 'restart', f'{fileout}.{n}.wmf'))
+        bed = os.path.join(tmp, 'fields', f'{fileout}.{n}.bed')   # erodible-bed state next to the snapshot
+        if os.path.exists(bed):
+            shutil.copy(bed, os.path.join(tmp, 'restart', f'{fileout}.{n}.bed'))
 
         clear_snapshots(tmp)
         if tavg_n:

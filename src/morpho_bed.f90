@@ -19,6 +19,7 @@ Module morpho_bed
   ! bed-load layer: Gam = solid volume in motion per area [m], bed_gbl = its time-integrated gain of the bed [m],
   ! bed_seen = part of bed_exch already passed to the bed height, bed_tfx/tfz = filtered wall-model stress
   Real(Int64), Allocatable, Dimension(:,:)   :: bed_gam, bed_gbl, bed_seen, bed_tfx, bed_tfz
+  Logical :: bed_restarted = .False.   ! the bed state came from the restart file
   Real(Int64), Allocatable, Dimension(:,:,:) :: bed_X
 
 Contains
@@ -75,6 +76,7 @@ Contains
 
     ! ghost and periodic-duplicate columns take the values of the cells they copy
     Call bed_halo(bed_h)
+    If ( restart == 1 ) Call read_bed
 
     ! the domain floor stays buried: the first fluid cell of a column has a solid cell below it
     If ( Minval(bed_h(2:nxg-1,2:nzg-1)) <= yg(2) ) Then
@@ -305,8 +307,9 @@ Contains
   End Subroutine bed_budget
 
 
-  !> Bed state next to a snapshot, as <snapshot>.bed: h, tau_x, tau_z, Gam on the SDF layout (global x with
-  !  ghost columns, 4, interior z)
+  !> Bed state next to a snapshot, as <snapshot>.bed (global x with ghost columns, 9 fields, interior z, the SDF
+  !  layout, big-endian): h, tau_x, tau_z, Gam, then the restart state bed_exch, bed_gbl, bed_seen and the
+  !  filtered stress
   Subroutine write_bed(snapshot_name)
 
     Character(*), Intent(In) :: snapshot_name
@@ -314,13 +317,74 @@ Contains
     Real(Int64), Allocatable :: b(:,:,:)
 
     If ( morpho_flag < 1 ) Return
-    !$acc update host(bed_tx,bed_tz)
-    Call bed_halo(bed_tx);  Call bed_halo(bed_tz)   ! the ghost columns the neighbouring ranks overlap on
-    Allocate( b(nxg,4,nzg) )
+    !$acc update host(bed_tx,bed_tz,bed_exch)
+    ! the ghost columns the ranks overlap on
+    Call bed_halo(bed_tx);  Call bed_halo(bed_tz);  Call bed_halo(bed_exch);  Call bed_halo(bed_seen)
+    Call bed_halo(bed_tfx);  Call bed_halo(bed_tfz)
+    Allocate( b(nxg,9,nzg) )
     b(:,1,:) = bed_h;  b(:,2,:) = bed_tx;  b(:,3,:) = bed_tz;  b(:,4,:) = bed_gam
+    b(:,5,:) = bed_exch;  b(:,6,:) = bed_gbl;  b(:,7,:) = bed_seen;  b(:,8,:) = bed_tfx;  b(:,9,:) = bed_tfz
     Call write_field_sdf(snapshot_name//'.bed', b)
     Deallocate( b )
 
   End Subroutine write_bed
+
+
+  !> Bed state from <filein>.bed (written by write_bed); without the file the bed starts from &MORPHO
+  Subroutine read_bed
+
+    Logical :: have
+    Real(Int64), Allocatable :: b(:,:,:)
+
+    have = .False.
+    If ( myid == 0 ) Inquire( file=Trim(Adjustl(filein))//'.bed', exist=have )
+    Call Mpi_bcast( have, 1, MPI_logical, 0, MPI_COMM_WORLD, ierr )
+    If ( .Not. have ) Return
+    Allocate( b(nxg,9,nzg) )
+    b = 0d0
+    Call read_field_sdf(Trim(Adjustl(filein))//'.bed', b)
+    bed_h = b(:,1,:);  bed_gam = b(:,4,:);  bed_exch = b(:,5,:);  bed_gbl = b(:,6,:);  bed_seen = b(:,7,:)
+    bed_tfx = b(:,8,:);  bed_tfz = b(:,9,:)
+    Deallocate( b )
+    Call bed_halo(bed_h);  Call bed_halo(bed_gam);  Call bed_halo(bed_exch);  Call bed_halo(bed_gbl)
+    Call bed_halo(bed_seen);  Call bed_halo(bed_tfx);  Call bed_halo(bed_tfz)
+    bed_restarted = .True.
+
+  End Subroutine read_bed
+
+
+  !> Inverse of write_field_sdf: rank 0 reads the file and sends every rank its slice (interior z planes)
+  Subroutine read_field_sdf(filename, field)
+
+    Character(*), Intent(In)    :: filename
+    Real(Int64),  Intent(InOut) :: field(:,:,:)
+
+    Integer(Int32) :: iproc, nxge_r, n_interior, unit_in, nm
+    Real(Int64), Allocatable :: global_field(:,:,:), send_buf(:,:,:)
+
+    nm = Size(field,2)
+    If ( myid == 0 ) Then
+       Allocate( global_field(nxg_global, nm, nzm_global) )
+       Open(newunit=unit_in, file=Trim(filename), access='stream', form='unformatted', action='read', convert='big_endian')
+       Read(unit_in) global_field
+       Close(unit_in)
+       Do iproc = 0, nprocs-1
+          nxge_r     = ig2_global(iproc) - ig1_global(iproc) + 1
+          n_interior = kg2_global(iproc) - kg1_global(iproc) - 1
+          Allocate( send_buf(nxge_r, nm, n_interior) )
+          send_buf = global_field( ig1_global(iproc):ig2_global(iproc), :, kg1_global(iproc):kg2_global(iproc)-2 )
+          If ( iproc == 0 ) Then
+             field(:,:,2:nzg-1) = send_buf
+          Else
+             Call MPI_Send(send_buf, nxge_r*nm*n_interior, MPI_real8, iproc, iproc, MPI_COMM_WORLD, ierr)
+          End If
+          Deallocate( send_buf )
+       End Do
+       Deallocate( global_field )
+    Else
+       Call MPI_Recv(field(:,:,2:nzg-1), nxg*nm*(nzg-2), MPI_real8, 0, myid, MPI_COMM_WORLD, istat, ierr)
+    End If
+
+  End Subroutine read_field_sdf
 
 End Module morpho_bed

@@ -83,8 +83,10 @@ Contains
     End Do
     Call bed_halo(vx);  Call bed_halo(vz)
     If ( first_call ) Then
-       bed_gam = morph_gam_init*qs/Max(ub, 1d-30)
-       Call bed_halo(bed_gam)
+       If ( .Not. bed_restarted ) Then
+          bed_gam = morph_gam_init*qs/Max(ub, 1d-30)
+          Call bed_halo(bed_gam)
+       End If
        first_call = .False.
     End If
 

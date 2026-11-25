@@ -106,6 +106,7 @@ Contains
 
     Call trim_restart_file('vof_diag.dat', 2)
     Call trim_restart_file('vof_gauges.dat', 1)
+    Call trim_restart_file('morph_budget.dat', 2)
 
   End Subroutine trim_restart_text_files
 

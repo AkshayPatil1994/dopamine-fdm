@@ -27,7 +27,7 @@ def run(text):
         sys.exit('run failed:\n' + r.stdout[-1500:] + r.stderr[-1500:])
     f = glob.glob(os.path.join(tmp, 'fields', '*.bed'))[-1]
     nx_, nz_ = [int(re.search(k + r'\s*=\s*(\d+)', text).group(1)) for k in ('nx', 'nz')]
-    out = (np.fromfile(f, dtype='>f8').reshape((nx_ + 1, 4, nz_ - 1), order='F'),
+    out = (np.fromfile(f, dtype='>f8').reshape((nx_ + 1, 9, nz_ - 1), order='F'),
            np.loadtxt(os.path.join(tmp, 'morph_budget.dat'), ndmin=2))
     shutil.rmtree(tmp)
     return out
