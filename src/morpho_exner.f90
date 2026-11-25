@@ -56,7 +56,7 @@ Contains
     If ( morph_tau_gain /= 0d0 ) hbar = bed_mean_h()
     Rg   = (rho_s/rho_f - 1d0)*grav*d_s
     Lsat = morph_L_sat
-    If ( Lsat <= 0d0 ) Lsat = 2d0*rho_s/rho_f*d_s
+    If ( Lsat <= 0d0 ) Lsat = Merge(25d0*d_s, 2.2d0*rho_s/rho_f*d_s, morph_regime == 1)
     ! closures per column: stress, transport direction, saturated flux, bed-load speed
     qs = 0d0;  ub = 0d0;  vx = 0d0;  vz = 0d0
     Do k = 2, nzg-1
@@ -85,7 +85,9 @@ Contains
           cosb = 1d0/Sqrt(1d0 + tanb*tanb)
           thce = morph_theta_c*Max(cosb + tanb*cosb/Tan(morph_phi_r*acos(-1d0)/180d0), 0.1d0)
           th   = tm/Rg
-          If ( morph_regime == 1 ) Then
+          If ( bed_erod(i,k) < 0.5d0 ) Then
+             qs(i,k) = 0d0      ! nothing to entrain from the floor
+          Else If ( morph_regime == 1 ) Then
              If ( th > thce ) qs(i,k) = 8d0*(th - thce)**1.5d0*d_s*Sqrt(Rg)
           Else
              ust2 = thce*Rg
@@ -139,7 +141,7 @@ Contains
     End Do
 
     ! bed height: bed-load and suspended gain, scaled by the morphological factor
-    hfloor = yg(2) + 1d-6*(y(2) - y(1))
+    hfloor = yg(2) + 1d-3*(y(2) - y(1))
     ! with a filter time the pending gain reaches the height over morph_tau_avg: the turbulent noise of the exchange is
     ! averaged before MORFAC multiplies it
     ft = 1d0
@@ -195,6 +197,9 @@ Contains
        bed_h(2:nxg-1,2:nzg-1) = bed_h(2:nxg-1,2:nzg-1) + dh(2:nxg-1,2:nzg-1)
        Call bed_halo(bed_h)
     End Do
+
+    bed_erod = Merge(1d0, 0d0, bed_h > hfloor)
+    !$acc update device(bed_erod)
 
     ! cells that changed phase: the sediment of a cell buried by the bed joins the bed, the geometry follows
     nflip_loc = 0

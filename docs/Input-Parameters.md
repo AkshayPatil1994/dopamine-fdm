@@ -182,7 +182,7 @@ Suspended-sediment passive scalar with Soulsby (1997) settling. Omit to disable.
 
 ## MORPHO
 
-Erodible bed on the staircase IBM (`ibm_input_mode >= 1`, `ibm_method = 1`, `ibm_wall_model_flag = 1`), periodic x and z. The bed height `h(x,z)` replaces `ibm_sdf_file`; a cell is solid if its centre lies below `h`, and the geometry data are rebuilt whenever a cell changes phase. The bed must lie above the first cell centre everywhere (the domain floor stays buried; erosion stops there). Omit to disable. The bed transport is driven by the wall-model stress of the flow (or a prescribed one, tests). Use `ibm_pressure = 2`: with it the flow stays divergence-free while cells change phase, without it the divergence next to a moving bed grows. With `cfl_adaptive = 1` the time step is also capped so that suspended sediment settles less than `cfl_target` cells and the bed moves less than a quarter cell per step.
+Erodible bed on the staircase IBM (`ibm_input_mode >= 1`, `ibm_method = 1`, `ibm_wall_model_flag = 1`), periodic x and z. The bed height `h(x,z)` replaces `ibm_sdf_file`; a cell is solid if its centre lies below `h`, and the geometry data are rebuilt whenever a cell changes phase. The bed must lie above the first cell centre everywhere (the domain floor stays buried). A column whose bed is at the first cell centre (`morph_h0` within a thousandth of a cell above it) is non-erodible floor: nothing is entrained from it (suspended or bed load) and erosion stops there, so a dune on a floor is supply-limited like a barchan; sediment can deposit on it. Omit to disable. The bed transport is driven by the wall-model stress of the flow (or a prescribed one, tests). Use `ibm_pressure = 2`: with it the flow stays divergence-free while cells change phase, without it the divergence next to a moving bed grows. With `cfl_adaptive = 1` the time step is also capped so that suspended sediment settles less than `cfl_target` cells and the bed moves less than a quarter cell per step.
 
 | Parameter | Default | Meaning / how to use |
 |---|---|---|
@@ -197,7 +197,7 @@ Erodible bed on the staircase IBM (`ibm_input_mode >= 1`, `ibm_method = 1`, `ibm
 | `morph_t_start` | `0` | Time [s] at which the bed height starts to change. Before it the flow and the suspension spin up over a frozen bed; the suspended exchange of this period never reaches `h` (it would be multiplied by `morph_morfac`). The bed-load layer starts at saturation (`morph_gam_init = 1`). |
 | `morph_porosity` | `0.4` | Bed porosity. |
 | `morph_ks_fac` | `2.5` | The bed stress is the skin friction of the grains: the wall model uses the roughness `z0 = morph_ks_fac d_s / 30` unless `ibm_z0(0)` is set. |
-| `morph_L_sat` | `0` | Saturation length [m] of the bed-load layer; `<= 0` uses `2 (rho_s/rho_f) d_s` (unverified default). |
+| `morph_L_sat` | `0` | Saturation length [m] of the bed-load layer; `<= 0` uses `25 d_s` (subaqueous; the literature gives tens of grain diameters, Charru 2006, Lajeunesse et al. 2010) or `2.2 (rho_s/rho_f) d_s` (aeolian, Andreotti et al. 2010, about 1 m for 250 µm sand); the prefactors are not verified against the papers. |
 | `morph_ub_fac` | `10` | Bed-load speed `u_b = morph_ub_fac sqrt(max(tau, θc (s-1) g d))`. |
 | `morph_cq` | `2` | Aeolian saturated-flux coefficient. |
 | `morph_deflect` | `0` | Deflection of the transport direction by the bed slope, `tau-direction - morph_deflect grad h / sqrt(max(θ, θc))` (to be calibrated). |

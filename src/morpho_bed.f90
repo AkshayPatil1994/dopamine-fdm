@@ -13,6 +13,8 @@ Module morpho_bed
   Real(Int64), Allocatable, Dimension(:,:) :: bed_tx, bed_tz
   ! index of the top solid cell of each column (cells j <= bed_jb are solid)
   Integer(Int32), Allocatable, Dimension(:,:) :: bed_jb
+  ! 1 where the bed can be eroded, 0 on the non-erodible floor (bed at the first cell centre: no pickup there)
+  Real(Int64), Allocatable, Dimension(:,:) :: bed_erod
   ! suspended-sediment exchange with the bed per unit area [m/s of solids]: pickup bed_E, and the net
   ! deposition (ws C - E) of each scalar RK stage, bed_X(:,:,stage); bed_exch is its time integral [m]
   Real(Int64), Allocatable, Dimension(:,:)   :: bed_E, bed_exch
@@ -27,9 +29,9 @@ Contains
   !> One-element stand-ins for the device-resident bed arrays that the scalar kernel lists, when the bed is off
   Subroutine bed_stub
 
-    Allocate( bed_jb(1,1), bed_E(1,1), bed_X(1,1,3) )
-    bed_jb = 0;  bed_E = 0d0;  bed_X = 0d0
-    !$acc enter data copyin(bed_jb,bed_E,bed_X)
+    Allocate( bed_jb(1,1), bed_E(1,1), bed_X(1,1,3), bed_erod(1,1) )
+    bed_jb = 0;  bed_E = 0d0;  bed_X = 0d0;  bed_erod = 1d0
+    !$acc enter data copyin(bed_jb,bed_E,bed_X,bed_erod)
 
   End Subroutine bed_stub
 
@@ -50,10 +52,10 @@ Contains
     bed_tx = 0d0;  bed_tz = 0d0
     !$acc enter data copyin(bed_tx,bed_tz)
     If ( Allocated(bed_jb) ) Then
-       !$acc exit data delete(bed_jb,bed_E,bed_exch,bed_X,bed_tfx,bed_tfz)
-       Deallocate( bed_jb, bed_E, bed_exch, bed_X )
+       !$acc exit data delete(bed_jb,bed_E,bed_exch,bed_X,bed_tfx,bed_tfz,bed_erod)
+       Deallocate( bed_jb, bed_E, bed_exch, bed_X, bed_erod )
     End If
-    Allocate( bed_jb(nxg,nzg), bed_E(nxg,nzg), bed_exch(nxg,nzg), bed_X(nxg,nzg,3) )
+    Allocate( bed_jb(nxg,nzg), bed_E(nxg,nzg), bed_exch(nxg,nzg), bed_X(nxg,nzg,3), bed_erod(nxg,nzg) )
     bed_E = 0d0;  bed_exch = 0d0;  bed_X = 0d0
     If ( Allocated(bed_gam) ) Deallocate( bed_gam, bed_gbl, bed_seen, bed_seen_g, bed_tfx, bed_tfz )
     Allocate( bed_gam(nxg,nzg), bed_gbl(nxg,nzg), bed_seen(nxg,nzg), bed_seen_g(nxg,nzg), bed_tfx(nxg,nzg), bed_tfz(nxg,nzg) )
@@ -78,6 +80,9 @@ Contains
     Call bed_halo(bed_h)
     If ( restart == 1 ) Call read_bed
 
+    ! a bed between the first cell centre and a thousandth of a cell above it is the floor height
+    Where ( bed_h > yg(2) .And. bed_h < yg(2) + 1d-3*(y(2) - y(1)) ) bed_h = yg(2) + 1d-3*(y(2) - y(1))
+
     ! the domain floor stays buried: the first fluid cell of a column has a solid cell below it
     If ( Minval(bed_h(2:nxg-1,2:nzg-1)) <= yg(2) ) Then
        If ( myid == 0 ) Write(*,'(A)') ' ERROR: the bed must lie above the first cell centre everywhere (domain floor buried)'
@@ -88,7 +93,8 @@ Contains
           bed_jb(i,k) = Count( yg(2:nyg-1) < bed_h(i,k) ) + 1
        End Do
     End Do
-    !$acc enter data copyin(bed_jb,bed_E,bed_exch,bed_X,bed_tfx,bed_tfz)
+    bed_erod = Merge(1d0, 0d0, bed_h > yg(2) + 1d-3*(y(2) - y(1)) )
+    !$acc enter data copyin(bed_jb,bed_E,bed_exch,bed_X,bed_tfx,bed_tfz,bed_erod)
 
   End Subroutine bed_init
 
@@ -217,7 +223,7 @@ Contains
 
     Rp = Sqrt( (rho_s/rho_f - 1d0)*grav*d_s )*d_s/nu
     filt_pick = ( morph_tau_avg > 0d0 )
-    !$acc parallel loop collapse(2) private(ustar,Zu,Aeb) present(bed_tx,bed_tz,bed_tfx,bed_tfz,bed_E)
+    !$acc parallel loop collapse(2) private(ustar,Zu,Aeb) present(bed_tx,bed_tz,bed_tfx,bed_tfz,bed_E,bed_erod)
     Do k = 2, nzg-1
        Do i = 2, nxg-1
           ustar = Sqrt( Sqrt( bed_tx(i,k)**2 + bed_tz(i,k)**2 ) )
@@ -229,7 +235,7 @@ Contains
              Zu = 0.586d0*ustar/ws*Rp**1.23d0
           End If
           Aeb = 1.3d-7*Zu**5
-          bed_E(i,k) = ws*Aeb/( 1d0 + Aeb/0.3d0 )
+          bed_E(i,k) = bed_erod(i,k)*ws*Aeb/( 1d0 + Aeb/0.3d0 )
        End Do
     End Do
 

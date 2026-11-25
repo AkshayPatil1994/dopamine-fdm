@@ -729,7 +729,7 @@ if(Python3_Interpreter_FOUND)
                     --mpirun ${TEST_MPIRUN} --np ${_np})
     endforeach()
 
-    foreach(_chk relax wave aval)
+    foreach(_chk relax wave aval ground)
         foreach(_np 1 2)
             add_test(NAME morph_${_chk}_small_np${_np}
                 COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/regression/check_exner.py ${_chk}

@@ -6,7 +6,7 @@ import argparse, glob, os, re, shutil, subprocess, sys, tempfile
 import numpy as np
 
 ap = argparse.ArgumentParser()
-ap.add_argument('what', choices=['relax', 'wave', 'aval', 'closed'])
+ap.add_argument('what', choices=['relax', 'wave', 'aval', 'closed', 'ground'])
 ap.add_argument('--case-dir', required=True)
 ap.add_argument('--exe', required=True)
 ap.add_argument('--mpirun', default='mpirun')
@@ -59,7 +59,7 @@ tau0 = ust ** 2
 th = tau0 / Rg
 qsat = 8 * max(th - th_c, 0) ** 1.5 * d * np.sqrt(Rg)
 ub = par('morph_ub_fac', 10.) * np.sqrt(max(tau0, th_c * Rg))
-Lsat = 2 * rho_s / rho_f * d
+Lsat = 25 * d
 
 
 def report(name, val, want, tol):
@@ -69,7 +69,19 @@ def report(name, val, want, tol):
     print('%-34s %.8e  expected %.8e  %s' % (name, val, want, 'ok' if good else 'FAIL'))
 
 
-if a.what == 'closed':
+if a.what == 'ground':
+    hfl = h.min()
+    dy = par("Ly") / (par("ny") - 1)
+    report("lowest bed vs floor height", hfl, 0.5 * dy + 1e-3 * dy, 1e-2)   # first cell centre + a thousandth of a cell
+    xg = (np.arange(1, nx - 1) + 0.5) * dx
+    w1 = (h - hfl).mean(axis=1)
+    A, x0, sig = par('morph_bump_h'), par('morph_bump_x0'), par('morph_bump_sx')
+    wi = A * np.exp(-0.5 * ((xg - x0) / sig) ** 2)
+    shift = (xg * w1).sum() / w1.sum() - (xg * wi).sum() / wi.sum()
+    print('bump centroid shift %.4f m (must be > 0)' % shift)
+    ok = ok and shift > 0
+    report('closed budget (bed + layer)', bud[-1, 4] - bud[0, 4], 0, 1e-15)
+elif a.what == 'closed':
     report('suspended + bed-load + bed, drift', bud[-1, 4] / bud[0, 4] - 1, 0, 1e-11)
     if a.max_div is not None:
         divs = [float(m.group(1)) for m in re.finditer(r'^\s*\d+\s+\S+\s+\S+\s+\S+\s+(\S+)\s+\S+\s+\S+\s+\S+\s+\S+\s+[-\d.]+\s*$', log, re.M)]
