@@ -345,6 +345,8 @@ Contains
           If ( morph_regime < 1 .Or. morph_regime > 2 ) Call abort_input( 'ERROR: morph_regime must be 1 or 2' )
           If ( morph_porosity < 0d0 .Or. morph_porosity >= 1d0 .Or. morph_morfac < 0d0 .Or. morph_phi_r <= 0d0 .Or. &
                morph_phi_r >= 90d0 .Or. morph_theta_c <= 0d0 ) Call abort_input( 'ERROR: invalid &MORPHO transport parameters' )
+          If ( smooth_ibm > 0 ) &
+               Call abort_input( 'ERROR: smooth_ibm is not applied to the evolving bed (use smooth_ibm = 0 with morpho_flag = 1)' )
           If ( ibm_surface_nsampling > 0 ) &
                Call abort_input( 'ERROR: ibm_surface_nsampling reads the start-up IBM lists, not valid with morpho_flag = 1' )
        End If

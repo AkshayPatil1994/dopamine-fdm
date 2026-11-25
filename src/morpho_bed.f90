@@ -26,6 +26,13 @@ Module morpho_bed
 
 Contains
 
+  !> Height of the non-erodible floor: a thousandth of a cell above the first cell centre
+  Real(Int64) Function bed_floor_h()
+
+    bed_floor_h = yg(2) + 1d-3*(y(2) - y(1))
+
+  End Function bed_floor_h
+
   !> One-element stand-ins for the device-resident bed arrays that the scalar kernel lists, when the bed is off
   Subroutine bed_stub
 
@@ -39,7 +46,7 @@ Contains
   !> Initial bed height from &MORPHO: flat, periodic Gaussian bump, or a step in x
   Subroutine bed_init
 
-    Integer(Int32) :: i, k
+    Integer(Int32) :: i, k, bad
     Real(Int64) :: dx, dz
 
     If ( Allocated(bed_h) ) Deallocate( bed_h )
@@ -81,10 +88,12 @@ Contains
     If ( restart == 1 ) Call read_bed
 
     ! a bed between the first cell centre and a thousandth of a cell above it is the floor height
-    Where ( bed_h > yg(2) .And. bed_h < yg(2) + 1d-3*(y(2) - y(1)) ) bed_h = yg(2) + 1d-3*(y(2) - y(1))
+    Where ( bed_h > yg(2) .And. bed_h < bed_floor_h() ) bed_h = bed_floor_h()
 
     ! the domain floor stays buried: the first fluid cell of a column has a solid cell below it
-    If ( Minval(bed_h(2:nxg-1,2:nzg-1)) <= yg(2) ) Then
+    bad = Merge(1, 0, Minval(bed_h(2:nxg-1,2:nzg-1)) <= yg(2))
+    Call MPI_Allreduce(MPI_IN_PLACE, bad, 1, MPI_INTEGER, MPI_MAX, MPI_COMM_WORLD, ierr)
+    If ( bad > 0 ) Then
        If ( myid == 0 ) Write(*,'(A)') ' ERROR: the bed must lie above the first cell centre everywhere (domain floor buried)'
        Call MPI_Abort(MPI_COMM_WORLD, 1, ierr)
     End If
@@ -93,7 +102,7 @@ Contains
           bed_jb(i,k) = Count( yg(2:nyg-1) < bed_h(i,k) ) + 1
        End Do
     End Do
-    bed_erod = Merge(1d0, 0d0, bed_h > yg(2) + 1d-3*(y(2) - y(1)) )
+    bed_erod = Merge(1d0, 0d0, bed_h > bed_floor_h() )
     !$acc enter data copyin(bed_jb,bed_E,bed_exch,bed_X,bed_tfx,bed_tfz,bed_erod)
 
   End Subroutine bed_init
@@ -218,24 +227,25 @@ Contains
   Subroutine bed_pickup
 
     Integer(Int32) :: i, k
-    Real(Int64) :: ustar, Rp, Zu, Aeb
+    Real(Int64) :: ustar, Rp, Zu, Aeb, wsl, ufix
     Logical :: filt_pick
 
     Rp = Sqrt( (rho_s/rho_f - 1d0)*grav*d_s )*d_s/nu
     filt_pick = ( morph_tau_avg > 0d0 )
+    wsl = ws;  ufix = morph_ustar_fixed
     !$acc parallel loop collapse(2) private(ustar,Zu,Aeb) present(bed_tx,bed_tz,bed_tfx,bed_tfz,bed_E,bed_erod)
     Do k = 2, nzg-1
        Do i = 2, nxg-1
           ustar = Sqrt( Sqrt( bed_tx(i,k)**2 + bed_tz(i,k)**2 ) )
           If ( filt_pick ) ustar = Sqrt( Sqrt( bed_tfx(i,k)**2 + bed_tfz(i,k)**2 ) )
-          If ( morph_ustar_fixed > 0d0 ) ustar = morph_ustar_fixed
+          If ( ufix > 0d0 ) ustar = ufix
           If ( Rp > 3.5d0 ) Then
-             Zu = ustar/ws*Rp**0.6d0
+             Zu = ustar/wsl*Rp**0.6d0
           Else
-             Zu = 0.586d0*ustar/ws*Rp**1.23d0
+             Zu = 0.586d0*ustar/wsl*Rp**1.23d0
           End If
           Aeb = 1.3d-7*Zu**5
-          bed_E(i,k) = bed_erod(i,k)*ws*Aeb/( 1d0 + Aeb/0.3d0 )
+          bed_E(i,k) = bed_erod(i,k)*wsl*Aeb/( 1d0 + Aeb/0.3d0 )
        End Do
     End Do
 
@@ -349,7 +359,10 @@ Contains
     have = .False.
     If ( myid == 0 ) Inquire( file=Trim(Adjustl(filein))//'.bed', exist=have )
     Call Mpi_bcast( have, 1, MPI_logical, 0, MPI_COMM_WORLD, ierr )
-    If ( .Not. have ) Return
+    If ( .Not. have ) Then
+       If ( myid == 0 ) Write(*,'(A)') ' WARNING: restart without a .bed file next to the snapshot, the bed starts from &MORPHO'
+       Return
+    End If
     Allocate( b(nxg,10,nzg) )
     b = 0d0
     Call read_field_sdf(Trim(Adjustl(filein))//'.bed', b)

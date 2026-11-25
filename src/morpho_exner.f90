@@ -21,7 +21,7 @@ Contains
 
     Integer(Int32) :: i, k, n, nsub, iter, jn, nflip_loc, nflip
     Real(Int64) :: Rg, Lsat, tm, ex, ez, hx, hz, dn, tanb, cosb, ust2, th, thce, fx, fz, dts, a, cmax(1), cmaxg(1), &
-                   dhmax, hfloor, gs, hbar, dhs, dhi, fm, ft
+                   dhmax, hfloor, gs, hbar, dhs, dhi, fm, ft, tanphi
     Real(Int64), Allocatable :: Fxf(:,:), Fzf(:,:), gnew(:,:)
 
     ! wall-model stress, filtered over morph_tau_avg (the closures and, with a filter, the suspended pickup use it)
@@ -51,6 +51,7 @@ Contains
     End If
     Allocate( Fxf(nxg,nzg), Fzf(nxg,nzg), gnew(nxg,nzg) )
 
+    tanphi = Tan(morph_phi_r*acos(-1d0)/180d0)
     !$acc update host(bed_exch)
     hbar = 0d0
     If ( morph_tau_gain /= 0d0 ) hbar = bed_mean_h()
@@ -83,7 +84,7 @@ Contains
           ! critical Shields number along the transport direction (uphill harder, downhill easier)
           tanb = fx*hx + fz*hz
           cosb = 1d0/Sqrt(1d0 + tanb*tanb)
-          thce = morph_theta_c*Max(cosb + tanb*cosb/Tan(morph_phi_r*acos(-1d0)/180d0), 0.1d0)
+          thce = morph_theta_c*Max(cosb + tanb*cosb/tanphi, 0.1d0)
           th   = tm/Rg
           If ( bed_erod(i,k) < 0.5d0 ) Then
              qs(i,k) = 0d0      ! nothing to entrain from the floor
@@ -141,7 +142,7 @@ Contains
     End Do
 
     ! bed height: bed-load and suspended gain, scaled by the morphological factor
-    hfloor = yg(2) + 1d-3*(y(2) - y(1))
+    hfloor = bed_floor_h()
     ! with a filter time the pending gain reaches the height over morph_tau_avg: the turbulent noise of the exchange is
     ! averaged before MORFAC multiplies it
     ft = 1d0
@@ -244,7 +245,7 @@ Contains
       Real(Int64) :: ex_
 
       t = 0d0
-      ex_ = Abs(h1 - h2) - Tan(morph_phi_r*acos(-1d0)/180d0)*ds
+      ex_ = Abs(h1 - h2) - tanphi*ds
       If ( ex_ > 0d0 ) t = -Sign(0.2d0*ex_, h1 - h2)
 
     End Subroutine face_transfer

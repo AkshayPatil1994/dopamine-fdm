@@ -113,14 +113,14 @@ Contains
     Real(Int64), Intent(In) :: U(nx,nyg,nzg), V(nxg,ny,nzg), W(nxg,nyg,nz)
     Real(Int64), Intent(In) :: mu(nx,nyg,nzg), mv(nxg,ny,nzg), mw(nxg,nyg,nz), nu_cell(nxg,nyg,nzg)
 
-    Integer(Int32) :: i, j, k, i0, k0
+    Integer(Int32) :: i, j, k, i0, k0, i1, k1
     Real(Int64) :: nul, ua, ub
 
     ! the bed stress of a column averages the faces on both sides, so the faces of the neighbour rank's halo
-    ! (U at i = 1, W at k = 1) are needed there
-    i0 = 2;  k0 = 2
+    ! (U at i = 1 and nx, W at k = 1 and nz) are needed there
+    i0 = 2;  k0 = 2;  i1 = nx-1;  k1 = nz-1
     If ( morpho_flag >= 1 ) Then
-       i0 = 1;  k0 = 1
+       i0 = 1;  k0 = 1;  i1 = nx;  k1 = nz
     End If
 
     !$acc kernels present(ovr_u,ovr_v,ovr_w)
@@ -130,7 +130,7 @@ Contains
     !$acc parallel loop collapse(3) private(nul,ua,ub) present(U,V,W,mu,mv,mw,nu_cell,ovr_u,phi,ibm_obj_id,y,yg,z,zg)
     Do k = 2, nzg-1
        Do j = 2, nyg-1
-          Do i = i0, nx-1
+          Do i = i0, i1
              If ( mu(i,j,k) < 0.5d0 ) Cycle
              nul = Min(nu_cell(i,j,k), nu_cell(i+1,j,k))
              If ( nul <= 0d0 ) Cycle
@@ -172,7 +172,7 @@ Contains
     End Do
 
     !$acc parallel loop collapse(3) private(nul,ua,ub) present(U,V,W,mu,mv,mw,nu_cell,ovr_w,phi,ibm_obj_id,x,xg,y,yg)
-    Do k = k0, nz-1
+    Do k = k0, k1
        Do j = 2, nyg-1
           Do i = 2, nxg-1
              If ( mw(i,j,k) < 0.5d0 ) Cycle
@@ -218,13 +218,13 @@ Contains
              If ( i-1 >= 1 ) Then;  If ( ovr_u(i-1,jt,k,1) /= ovr_none ) Then
                 sx = sx + ovr_u(i-1,jt,k,1);  nsx = nsx + 1d0
              End If;  End If
-             If ( i <= nx-1 ) Then;  If ( ovr_u(i,jt,k,1) /= ovr_none ) Then
+             If ( i <= nx ) Then;  If ( ovr_u(i,jt,k,1) /= ovr_none ) Then
                 sx = sx + ovr_u(i,jt,k,1);  nsx = nsx + 1d0
              End If;  End If
              If ( k-1 >= 1 ) Then;  If ( ovr_w(i,jt,k-1,3) /= ovr_none ) Then
                 sz = sz + ovr_w(i,jt,k-1,3);  nsz = nsz + 1d0
              End If;  End If
-             If ( k <= nz-1 ) Then;  If ( ovr_w(i,jt,k,3) /= ovr_none ) Then
+             If ( k <= nz ) Then;  If ( ovr_w(i,jt,k,3) /= ovr_none ) Then
                 sz = sz + ovr_w(i,jt,k,3);  nsz = nsz + 1d0
              End If;  End If
           End If
