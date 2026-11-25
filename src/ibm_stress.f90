@@ -120,7 +120,7 @@ Contains
     ! (U at i = 1 and nx, W at k = 1 and nz) are needed there
     i0 = 2;  k0 = 2;  i1 = nx-1;  k1 = nz-1
     If ( morpho_flag >= 1 ) Then
-       i0 = 1;  k0 = 1;  i1 = nx;  k1 = nz
+       i0 = 1;  k0 = 1;  i1 = Min(nx, nxg-1);  k1 = Min(nz, nzg-1)   ! the +1 neighbours stay inside the cell arrays
     End If
 
     !$acc kernels present(ovr_u,ovr_v,ovr_w)
