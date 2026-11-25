@@ -72,7 +72,9 @@ def report(name, val, want, tol):
 if a.what == 'ground':
     hfl = h.min()
     dy = par("Ly") / (par("ny") - 1)
-    report("lowest bed vs floor height", hfl, 0.5 * dy + 1e-3 * dy, 5e-2)   # first cell centre + a thousandth of a cell; deposit may lie on it
+    floor_h = 0.5 * dy + 1e-3 * dy   # first cell centre + a thousandth of a cell
+    print('lowest bed %.6f, floor %.6f' % (hfl, floor_h))
+    ok = ok and hfl >= floor_h - 1e-9   # nothing eroded below the floor (deposit may lie on it)
     xg = (np.arange(1, nx - 1) + 0.5) * dx
     w1 = (h - hfl).mean(axis=1)
     A, x0, sig = par('morph_bump_h'), par('morph_bump_x0'), par('morph_bump_sx')
@@ -93,7 +95,7 @@ elif a.what == 'relax':
     gs = qsat / ub * (1 - rr ** nst)
     report('layer content Gam', gam.mean(), gs, 1e-6)
     report('layer uniformity (max-min)/Gam', (gam.max() - gam.min()) / gs, 0, 1e-9)
-    report('bed lowering (1-p) dh / Gam', -(h.mean() - h0) * (1 - p_), gs, 1e-6)
+    report('bed height change (layer build-up is not a height change)', (h.mean() - h0) * (1 - p_), 0, 1e-12)
     report('closed budget (susp+bed+layer)', bud[-1, 4], 0, 1e-15)
 elif a.what == 'aval':
     tanphi = np.tan(np.radians(phi_r))
@@ -114,7 +116,7 @@ else:
     dh = (bed[1:nx - 1, 0, 1:nz - 2] - bed0[1:nx - 1, 0, 1:nz - 2]).mean(axis=1)
     xc0 = (xg * w0).sum() / w0.sum()   # about the ridge centre, so the monopole of the spin-up transient drops out
     report('ridge displacement / (c T)', ((xg - xc0) * dh).sum() / w0.sum() / (c * T), 1.0, 0.05)
-    report('bed volume change (1-p) dV + MORFAC layer', ((bud[-1, 6] - bud[0, 6]) * (1 - p_) + mf * (bud[-1, 5] - bud[0, 5])) / bud[0, 6], 0, 1e-9)
+    report('bed volume change (flux divergence only)', (bud[-1, 6] - bud[0, 6]) / bud[0, 6], 0, 1e-9)
 
 print('PASS' if ok else 'FAIL')
 sys.exit(0 if ok else 1)

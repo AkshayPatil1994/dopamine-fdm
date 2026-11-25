@@ -43,7 +43,7 @@ Contains
        If ( morph_morfac > 0d0 ) Then
           !$acc update host(bed_exch)
           bed_seen = bed_exch
-          bed_seen_g = bed_gbl
+          bed_seen_g = bed_gbl + bed_gam
        End If
        Return
     End If
@@ -106,7 +106,7 @@ Contains
           bed_gam = morph_gam_init*qs/Max(ub, 1d-30)
           bed_gbl = bed_gbl - bed_gam
           Call bed_halo(bed_gam);  Call bed_halo(bed_gbl)
-          bed_seen_g = bed_gbl
+          bed_seen_g = bed_gbl + bed_gam
        End If
        first_call = .False.
     End If
@@ -152,15 +152,16 @@ Contains
     Do k = 2, nzg-1
        Do i = 2, nxg-1
           bed_gbl(i,k) = bed_gbl(i,k) + dgb(i,k)
-          ! gain not yet in the bed height (real volume per area); a fraction of it (dt/morph_tau_avg, at most a quarter cell
+          ! gain not yet in the bed height (real volume per area; the bed-load layer content is part of it, so only the
+          ! divergence of the bed-load flux changes the height, not the build-up of the layer); a fraction of it (dt/morph_tau_avg, at most a quarter cell
           ! of accelerated change) reaches the height each step and the rest stays pending, so the height follows MORFAC
           ! times the gain without bias
-          gs = (bed_exch(i,k) - bed_seen(i,k)) + (bed_gbl(i,k) - bed_seen_g(i,k))
+          gs = (bed_exch(i,k) - bed_seen(i,k)) + (bed_gbl(i,k) + bed_gam(i,k) - bed_seen_g(i,k))
           dhi = morph_morfac*gs/(1d0 - morph_porosity)
           fm = ft
           If ( fm*Abs(dhi) > 0.25d0*dymin ) fm = 0.25d0*dymin/Abs(dhi)
           bed_seen(i,k) = bed_seen(i,k) + fm*(bed_exch(i,k) - bed_seen(i,k))
-          bed_seen_g(i,k) = bed_seen_g(i,k) + fm*(bed_gbl(i,k) - bed_seen_g(i,k))
+          bed_seen_g(i,k) = bed_seen_g(i,k) + fm*(bed_gbl(i,k) + bed_gam(i,k) - bed_seen_g(i,k))
           dhs = Max(dhs, fm*Abs(dhi))
           bed_h(i,k) = bed_h(i,k) + fm*dhi
           If ( bed_h(i,k) < hfloor ) Then
