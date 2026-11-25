@@ -35,6 +35,7 @@ error measures quoted below. Animations illustrate the flow; they are not accura
 | SEM and recycled inflow | V0 (`sem*`, `verify_sem_divergence_free`) | none in this suite | Consistency-tested |
 | Urban IBM, wall model, recycled inflow | V0 (`ibm_*`, `sem*`) | Michel-Stadt, SOD2D and wind tunnel: [B.9](#b9-urban-flow-michel-stadt) | Compared with reference (mean and rms profiles) |
 | Sediment, rotation | V0 | none in this suite | Consistency-tested |
+| Erodible bed (suspended pickup, bed load, Exner, avalanche) | V0 (`morph_*`), V1 ([A.3](#a3-erodible-bed)) | none yet (barchan runs are exploratory) | Verified against analytic limits |
 | CPU/GPU builds, multi-rank | V0 | n/a | See [A.1](#a1-regression-and-consistency-suite) |
 
 *Verified* means V1 evidence exists, *Validated* means V2 evidence with the error quoted, *Consistency-tested* means V0 only.
@@ -71,6 +72,21 @@ Agreement is required on the per-step monitor diagnostics and field by field on 
 | Liquid volume and `C` bounds | all two-fluid runs | drift ≤ 3e-15, `C` in [0,1] without clipping |
 
 # Part B. Validation against reference data
+
+## A.3 Erodible bed
+
+Single-run analytic gates on a quiescent column or with a prescribed stress (`tests/regression/check_exner.py`, cases `morph_*_small`), all also run on the GPU build:
+
+| Check | Case | Result |
+|---|---|---|
+| Suspended pickup balances settling: bed-cell concentration equals the Garcia and Parker (1991) `E_s`; profile decays as `exp(-ws y/kappa)` | `morph_rouse_small` | 0.01 % on `E_s`, 0.5 % on the decay rate |
+| Bed-load layer relaxation to `q_sat/u_b` over `L_sat`; bed lowering equals layer content | `morph_relax_small` | exact discrete solution to 1e-6 |
+| Kinematic wave: ridge translates at `MORFAC (dq/dh)/(1-p)` | `morph_wave_small` | 0.8 % |
+| Avalanche to the angle of repose, bed volume conserved | `morph_aval_small` | slope = tan 33 deg, volume to 1e-16 |
+| Bump on a non-erodible floor: nothing entrained from the floor, bump moves downstream, sediment conserved | `morph_ground_small` | budget to 1e-17 |
+| Suspended + bed-load + bed sediment conserved with a moving bed and cells changing phase (`ibm_pressure = 2`, divergence 1e-13) | `morph_exner_small`, `morph_exner_p2_small` | 1e-15 |
+
+Rank-count and layout parity (fields and the `.bed` file), restart equality and CPU-vs-GPU parity are part of the regression suite (A.1). Not validated: the coefficients of the Garcia and Parker law below `Rp = 3.5`, the saturation-length defaults, the aeolian flux coefficient and the slope deflection (see `morph_*` in the Input-Parameters `&MORPHO` section), and dune migration against measurements.
 
 ## B.1 Taylor–Green vortex, Re = 1600
 
