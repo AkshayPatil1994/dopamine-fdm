@@ -96,7 +96,7 @@ Contains
 
     If ( .Not. ibm_stress_on ) Return
     Call ibm_stress_update(U, V, W, vp_mu, vp_mv, vp_mw, nu_const)
-    If ( morpho_flag >= 1 ) Call bed_stress_extract
+    If ( morpho_flag >= 1 ) Call bed_stress_extract(U, W, vp_mu, vp_mw)
 
   End Subroutine update_ibm_stress
 

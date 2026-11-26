@@ -7,7 +7,7 @@ Module ibm_stress
   Use ieee_arithmetic, Only : ieee_value, ieee_quiet_nan
   Use wallmodel, Only : solve_u_tau_reichardt, solve_u_tau_rough
   Use ibm, Only : dup_cell_flags
-  Use morpho_bed, Only : bed_tx, bed_tz, bed_dead
+  Use morpho_bed, Only : bed_tx, bed_tz, bed_dead, bed_h, bed_jb
 
   Implicit None
 
@@ -198,10 +198,16 @@ Contains
 
   !> Bed shear stress per cell column (morpho_flag >= 1): the wall-model flux on the faces just above the top
   !  solid cell, averaged over the two faces of the column (x: faces i-1, i; z: k-1, k) that carry one
-  Subroutine bed_stress_extract
+  Subroutine bed_stress_extract(U, W, mu, mw)
 
+    Real(Int64), Intent(In) :: U(nx,nyg,nzg), W(nxg,nyg,nz), mu(nx,nyg,nzg), mw(nxg,nyg,nz)
     Integer(Int32) :: i, j, k, jt
     Real(Int64) :: sx, sz, nsx, nsz
+
+    If ( morph_tau_sample == 1 ) Then
+       Call bed_stress_sampled(U, W, mu, mw)
+       Return
+    End If
 
     !$acc parallel loop collapse(2) private(jt,sx,sz,nsx,nsz) present(phi,ovr_u,ovr_w,bed_tx,bed_tz,bed_dead)
     Do k = 2, nzg-1
@@ -235,6 +241,52 @@ Contains
     End Do
 
   End Subroutine bed_stress_extract
+
+
+  !> Bed shear stress from the log law (or Reichardt for a smooth bed) applied to the velocity sampled at a fixed height
+  !  morph_tau_dist cells above the true bed height h: smooth in the sub-cell bed position and continuous when a cell changes
+  !  phase. The cell-centre velocity averages the open faces only; below the first fluid cell centre the sample is that centre.
+  Subroutine bed_stress_sampled(U, W, mu, mw)
+
+    Real(Int64), Intent(In) :: U(nx,nyg,nzg), W(nxg,nyg,nz), mu(nx,nyg,nzg), mw(nxg,nyg,nz)
+    Integer(Int32) :: i, k, j, jf
+    Real(Int64) :: ys, a, d, u0, u1, w0, w1, uc, wc, um, ut, z0b
+
+    z0b = ibm_z0(0)
+    !$acc parallel loop collapse(2) private(j,jf,ys,a,d,u0,u1,w0,w1,uc,wc,um,ut) &
+    !$acc& present(U,W,mu,mw,bed_h,bed_jb,bed_dead,bed_tx,bed_tz,y,yg)
+    Do k = 2, nzg-1
+       Do i = 2, nxg-1
+          bed_tx(i,k) = 0d0;  bed_tz(i,k) = 0d0
+          If ( bed_dead(i,k) /= 0 ) Cycle
+          jf = Min(bed_jb(i,k) + 1, nyg-2)
+          ys = bed_h(i,k) + morph_tau_dist*(y(jf) - y(jf-1))
+          j = jf
+          Do While ( j < nyg-2 .And. yg(j+1) <= ys )
+             j = j + 1
+          End Do
+          a = 0d0
+          If ( ys > yg(j) ) a = Min( (ys - yg(j))/(yg(j+1) - yg(j)), 1d0 )
+          d = Max(ys, yg(j)) - bed_h(i,k)
+          u0 = (mu(i-1,j,k)*U(i-1,j,k) + mu(i,j,k)*U(i,j,k))/Max(mu(i-1,j,k) + mu(i,j,k), 1d0)
+          u1 = (mu(i-1,j+1,k)*U(i-1,j+1,k) + mu(i,j+1,k)*U(i,j+1,k))/Max(mu(i-1,j+1,k) + mu(i,j+1,k), 1d0)
+          w0 = (mw(i,j,k-1)*W(i,j,k-1) + mw(i,j,k)*W(i,j,k))/Max(mw(i,j,k-1) + mw(i,j,k), 1d0)
+          w1 = (mw(i,j+1,k-1)*W(i,j+1,k-1) + mw(i,j+1,k)*W(i,j+1,k))/Max(mw(i,j+1,k-1) + mw(i,j+1,k), 1d0)
+          uc = (1d0 - a)*u0 + a*u1
+          wc = (1d0 - a)*w0 + a*w1
+          um = Sqrt(uc*uc + wc*wc)
+          If ( um <= 0d0 .Or. d <= 0d0 ) Cycle
+          If ( z0b > 0d0 ) Then
+             Call solve_u_tau_rough(um, d, z0b, ut)
+          Else
+             Call solve_u_tau_reichardt(um, d, nu, ut)
+          End If
+          bed_tx(i,k) = ut*ut*uc/um
+          bed_tz(i,k) = ut*ut*wc/um
+       End Do
+    End Do
+
+  End Subroutine bed_stress_sampled
 
 
   !> Loads on the staircase body (ibm_method = 1): pressure on closed faces (linear extrapolation of the two

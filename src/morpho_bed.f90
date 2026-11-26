@@ -54,7 +54,10 @@ Contains
     Integer(Int32) :: i, k, bad
     Real(Int64) :: dx, dz
 
-    If ( Allocated(bed_h) ) Deallocate( bed_h )
+    If ( Allocated(bed_h) ) Then
+       !$acc exit data delete(bed_h)
+       Deallocate( bed_h )
+    End If
     Allocate( bed_h(nxg,nzg) )
     If ( Allocated(bed_tx) ) Then
        !$acc exit data delete(bed_tx,bed_tz)
@@ -116,7 +119,7 @@ Contains
     bed_erod = Merge(Huge(1d0), 0d0, bed_h > bed_floor_h() )
     If ( morph_morfac > 0d0 .And. bed_restarted ) &   ! what the step before the snapshot left (fixed dt)
        bed_erod = Max(bed_h - bed_floor_h(), 0d0)*(1d0 - morph_porosity)/(morph_morfac*dt)
-    !$acc enter data copyin(bed_jb,bed_E,bed_exch,bed_X,bed_tfx,bed_tfz,bed_erod,bed_dead)
+    !$acc enter data copyin(bed_jb,bed_E,bed_exch,bed_X,bed_tfx,bed_tfz,bed_erod,bed_dead,bed_h)
     If ( morph_nbody > 0 ) Call body_init
 
   End Subroutine bed_init

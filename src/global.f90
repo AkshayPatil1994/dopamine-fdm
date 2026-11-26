@@ -526,6 +526,10 @@ Module global
   ! fixed solid bodies in the erodible-bed domain (analytic list): type 1 vertical cylinder, 2 box; radius / half widths [m],
   ! vertical extent y0..y1 (default the whole domain), object id for ibm_z0(id) (0: the body number)
   Integer(Int32), Parameter :: max_morph_bodies = 8
+  ! bed stress for the sediment: 0 the wall-model stress of the staircase faces, 1 the log law sampled at morph_tau_dist cells
+  ! above the true bed height (smooth in the sub-cell bed position, continuous when cells change phase)
+  Integer(Int32) :: morph_tau_sample = 0
+  Real   (Int64) :: morph_tau_dist   = 1d0
   Integer(Int32) :: morph_nbody = 0
   Character(Len=256) :: morph_body_sdf_file = ''   ! SDF of fixed bodies (phi >= 0 fluid, same layout as ibm_sdf_file), united with the list
   Integer(Int32) :: morph_body_type(max_morph_bodies) = 1

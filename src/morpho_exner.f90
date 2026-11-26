@@ -269,6 +269,7 @@ Contains
        Call morpho_refresh_geometry
     End If
 
+    !$acc update device(bed_h)
     step_wall_s = step_wall_s + MPI_WTIME() - tw0
     Deallocate( Fxf, Fzf, gnew )
 
