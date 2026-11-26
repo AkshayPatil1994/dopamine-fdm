@@ -93,6 +93,8 @@ Contains
              bed_h(i,k) = bed_h(i,k) + morph_bump_h*Exp( -0.5d0*( (dx/morph_bump_sx)**2 + (dz/morph_bump_sz)**2 ) )
           Case (2)
              If ( xg(i) > morph_bump_x0 ) bed_h(i,k) = bed_h(i,k) + morph_bump_h
+          Case (3)
+             bed_h(i,k) = bed_h(i,k) + morph_bump_h*Cos( 2d0*acos(-1d0)*(xg(i) - morph_bump_x0)/morph_bump_sx )
           End Select
        End Do
     End Do
