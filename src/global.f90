@@ -476,7 +476,8 @@ Module global
   Real   (Int64) :: cfl_safety    = 0.9d0
   Real   (Int64) :: dt_min        = 1d-10
   Real   (Int64) :: dt_max        = 1d10
-  Real   (Int64) :: dt_morph_cap  = 1d10   ! time step cap of the bed update: the bed moves at most 0.25 cell per step (set by morpho_step)
+  Real   (Int64) :: dt_morph_cap  = 1d10   ! time step cap of the bed update: the bed moves at most 0.25 cell per step
+                                          ! (set by morpho_step)
   Real   (Int64) :: cfl_current   = 0d0
   Real   (Int64) :: cfl_conv_last  = 0d0   ! convective CFL from last step
   Real   (Int64) :: cfl_visc_last  = 0d0   ! viscous CFL from last step
@@ -512,7 +513,8 @@ Module global
   Real   (Int64) :: morph_porosity  = 0.4d0
   Real   (Int64) :: morph_phi_r     = 33d0    ! angle of repose [deg]
   Real   (Int64) :: morph_theta_c   = 0.047d0 ! critical Shields number
-  Real   (Int64) :: morph_t_start    = 0d0     ! the bed height starts to change at this time [s] (flow and suspension spin-up before)
+  Real   (Int64) :: morph_t_start    = 0d0     ! the bed height starts to change at this time [s]
+                                              ! (flow and suspension spin-up before)
   Real   (Int64) :: morph_ks_fac    = 2.5d0   ! skin-friction roughness ks = morph_ks_fac d_s: ibm_z0(0) = ks/30 unless set
   Real   (Int64) :: morph_L_sat     = 0d0     ! saturation length [m]; <= 0: 2 rho_s/rho_f d_s
   Real   (Int64) :: morph_morfac    = 1d0     ! morphological acceleration factor; 0: frozen bed
@@ -521,7 +523,8 @@ Module global
   Real   (Int64) :: morph_qb_coef   = 8d0     ! subaqueous bed-load coefficient q = coef (theta-theta_c)^1.5 d sqrt(Rg)
   Real   (Int64) :: morph_deflect   = 0d0     ! transverse-slope deflection of the transport direction
   Real   (Int64) :: morph_tau_avg   = 0d0     ! relaxation time of the wall-model stress filter [s]; 0: none
-  Real   (Int64) :: morph_gam_init   = 1d0     ! initial bed-load layer content as a fraction of the saturated one (0: spin-up from the bed)
+  Real   (Int64) :: morph_gam_init   = 1d0     ! initial bed-load layer content as a fraction of the saturated one
+                                              ! (0: spin-up from the bed)
   Real   (Int64) :: morph_tau_gain  = 0d0     ! test hook: prescribed stress u*^2 (1 + gain (h - mean h))
   ! fixed solid bodies in the erodible-bed domain (analytic list): type 1 vertical cylinder, 2 box; radius / half widths [m],
   ! vertical extent y0..y1 (default the whole domain), object id for ibm_z0(id) (0: the body number)
@@ -531,7 +534,8 @@ Module global
   Integer(Int32) :: morph_tau_sample = 0
   Real   (Int64) :: morph_tau_dist   = 1d0
   Integer(Int32) :: morph_nbody = 0
-  Character(Len=256) :: morph_body_sdf_file = ''   ! SDF of fixed bodies (phi >= 0 fluid, same layout as ibm_sdf_file), united with the list
+  Character(Len=256) :: morph_body_sdf_file = ''   ! SDF of fixed bodies (phi >= 0 fluid, same layout as ibm_sdf_file),
+                                                  ! united with the list
   Integer(Int32) :: morph_body_type(max_morph_bodies) = 1
   Integer(Int32) :: morph_body_id(max_morph_bodies) = 0
   Real   (Int64) :: morph_body_x(max_morph_bodies) = 0d0, morph_body_z(max_morph_bodies) = 0d0

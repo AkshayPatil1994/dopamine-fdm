@@ -434,7 +434,8 @@ Contains
 
 
   !> Suspended mass, bed gain and bed-load layer content in solid volume [m^3], summed over the ranks (returned
-  !  on every rank): their sum is conserved by the sediment exchange; m_h is the bed volume above the datum. Cs absent without the scalar.
+  !  on every rank): their sum is conserved by the sediment exchange; m_h is the bed volume above the datum.
+  !  Cs absent without the scalar.
   Subroutine bed_budget(m_susp, m_bed, m_gam, m_h, Cs)
 
     Real(Int64), Intent(Out) :: m_susp, m_bed, m_gam, m_h

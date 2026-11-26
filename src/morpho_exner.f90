@@ -160,7 +160,8 @@ Contains
           If ( bed_dead(i,k) /= 0 ) Cycle
           bed_gbl(i,k) = bed_gbl(i,k) + dgb(i,k)
           ! gain not yet in the bed height (real volume per area; the bed-load layer content is part of it, so only the
-          ! divergence of the bed-load flux changes the height, not the build-up of the layer); a fraction of it (dt/morph_tau_avg, at most a quarter cell
+          ! divergence of the bed-load flux changes the height, not the build-up of the layer); a fraction of it
+          ! (dt/morph_tau_avg, at most a quarter cell
           ! of accelerated change) reaches the height each step and the rest stays pending, so the height follows MORFAC
           ! times the gain without bias
           gs = (bed_exch(i,k) - bed_seen(i,k)) + (bed_gbl(i,k) + bed_gam(i,k) - bed_seen_g(i,k))
