@@ -17,6 +17,15 @@ Module ibm_stress
   Real(Int64), Allocatable, Dimension(:,:,:,:) :: ovr_u, ovr_v, ovr_w
   Real(Int64), Allocatable, Dimension(:,:,:)   :: nu_const
 
+  ! Column-integrated wall-stress dump (ibm_tau_nsampling / ibm_tau_interval): per interior (x,z) column,
+  ! fields 1-3 = sum over the column's closed faces of area*tau_i (kinematic, m^4/s^2), 4 = closed y-face
+  ! (tread) area, 5 = closed x/z-face (riser) area, 6 = y of the highest tread with fluid above it (-1e30 if
+  ! none). Same stress evaluation as ibm_stair_forces, so sum(fields 1-3) = (Fx,Fy,Fz)_visc of ibm_forces.csv
+  Integer(Int32), Parameter :: NTAU = 6
+  Integer(Int32) :: tau_funit = -1, tau_nwrit = 0
+  Real(Int64)    :: tau_tnext = 0d0
+  Real(Int64), Allocatable, Dimension(:,:,:) :: tau_col
+
 Contains
 
   !> Allocate the override arrays: full size when the stress is used, one element otherwise (the viscous
@@ -254,5 +263,167 @@ Contains
     Fx_visc = gv(1);  Fy_visc = gv(2);  Fz_visc = gv(3)
 
   End Subroutine ibm_stair_forces
+
+
+  !> Open <ibm_tau_fileout>.bin (appended on restart) and write <ibm_tau_fileout>_meta.txt. No-op unless the
+  !  staircase wall model is active and ibm_tau_nsampling > 0 or ibm_tau_interval > 0
+  Subroutine ibm_tau_init
+
+    Character(512) :: fname
+    Integer(Int32) :: munit, slash
+    Logical        :: exists
+
+    If ( .Not. ibm_tau_active() ) Return
+    tau_tnext = t + ibm_tau_interval
+    Allocate( tau_col(NTAU, nxg, nzg) )
+    tau_col = 0d0
+    !$acc enter data copyin(tau_col)
+
+    If ( myid /= 0 ) Return
+    fname = Trim(ibm_tau_fileout)//'.bin'
+    slash = Index(Trim(fname), '/', Back=.True.)
+    If ( slash > 1 ) Then
+       Inquire(file=fname(1:slash-1)//'/.', exist=exists)
+       If ( .Not. exists ) Call execute_command_line('mkdir -p '//fname(1:slash-1), wait=.True.)
+    End If
+    Inquire(file=Trim(fname), exist=exists)
+    If ( restart == 1 .And. exists ) Then
+       Open(newunit=tau_funit, file=Trim(fname), access='stream', form='unformatted', status='old', &
+            position='append', convert='big_endian')
+    Else
+       Open(newunit=tau_funit, file=Trim(fname), access='stream', form='unformatted', status='replace', &
+            convert='big_endian')
+    End If
+
+    Open(newunit=munit, file=Trim(ibm_tau_fileout)//'_meta.txt', form='formatted', status='replace')
+    Write(munit,'(A)')        '# column-integrated staircase IBM wall-model stress (kinematic)'
+    Write(munit,'(A)')        '# record: Real64 t (big-endian), then Real32 (nfield, nx, nz) Fortran order'
+    Write(munit,'(A,I0)')     'nfield = ', NTAU
+    Write(munit,'(A,I0)')     'nx     = ', nxm_global
+    Write(munit,'(A,I0)')     'nz     = ', nzm_global
+    Write(munit,'(A)')        'fields = Ax_tau_x Ax_tau_y Ax_tau_z A_tread A_riser y_tread'
+    Write(munit,'(A)')        'units  = m4/s2 m4/s2 m4/s2 m2 m2 m'
+    Write(munit,'(A,ES16.8)') 'dx     = ', dx
+    Write(munit,'(A,I0)')     'nsampling = ', ibm_tau_nsampling
+    Write(munit,'(A,ES16.8)') 'interval  = ', ibm_tau_interval
+    Close(munit)
+    Write(*,'(A,A,A,I0,A,I0)') ' IBM tau dump: ', Trim(fname), '  columns ', nxm_global, ' x ', nzm_global
+
+  End Subroutine ibm_tau_init
+
+
+  Logical Function ibm_tau_active()
+    ibm_tau_active = ( ibm_input_mode >= 1 .And. ibm_method == 1 .And. ibm_wall_model_flag == 1 .And. &
+                       vof_flow < 1 .And. &
+                       ( ibm_tau_nsampling > 0 .Or. ibm_tau_interval > 0d0 ) )
+  End Function ibm_tau_active
+
+
+  !> Called once per step after the time advance: write one record when due
+  Subroutine ibm_tau_output
+
+    Real(Int32), Allocatable :: gout(:,:,:)
+    Real(Int64), Allocatable :: lbuf(:,:,:), gbuf(:,:,:)
+    Integer(Int32) :: i, j, k, d, sgn, e, e2, ii, jj, kk, ihi, khi, ig, kg, de(3)
+    Real(Int64) :: uc(3), area, hn, f1, f2, f3, at, ar, ytop
+    Logical :: skip_x, skip_z, due
+
+    If ( .Not. ibm_tau_active() ) Return
+    due = .False.
+    If ( ibm_tau_nsampling > 0 ) due = ( Mod(istep, ibm_tau_nsampling) == 0 )
+    If ( ibm_tau_interval > 0d0 ) Then
+       If ( t >= tau_tnext - 1d-10 ) Then
+          due = .True.
+          Do While ( tau_tnext <= t + 1d-10 )
+             tau_tnext = tau_tnext + ibm_tau_interval
+          End Do
+       End If
+    End If
+    If ( .Not. due ) Return
+
+    Call dup_cell_flags(skip_x, skip_z)
+    ihi = nxg-1;  khi = nzg-1
+    If ( skip_x ) ihi = nxg-2
+    If ( skip_z ) khi = nzg-2
+
+    ! one gang per column, the y-sweep sequential: no atomics; same stencil as ibm_stair_forces
+    !$acc parallel loop collapse(2) gang vector private(uc,de,f1,f2,f3,at,ar,ytop,area,hn) &
+    !$acc present(U,V,W,phi,ibm_obj_id,y,z,tau_col)
+    Do k = 2, khi
+       Do i = 2, ihi
+          f1 = 0d0;  f2 = 0d0;  f3 = 0d0;  at = 0d0;  ar = 0d0;  ytop = -1d30
+          Do j = 2, nyg-1
+             If ( phi(i,j,k) < 0d0 ) Cycle
+             uc(1) = 0.5d0*( U(i-1,j,k) + U(i,j,k) )
+             uc(2) = 0.5d0*( V(i,j-1,k) + V(i,j,k) )
+             uc(3) = 0.5d0*( W(i,j,k-1) + W(i,j,k) )
+             Do d = 1, 3
+                Do sgn = -1, 1, 2
+                   de = 0;  de(d) = sgn
+                   ii = i + de(1);  jj = j + de(2);  kk = k + de(3)
+                   If ( phi(ii,jj,kk) >= 0d0 ) Cycle
+                   If ( d == 1 ) Then
+                      area = (y(j)-y(j-1))*(z(k)-z(k-1));  hn = dx;  ar = ar + area
+                   Else If ( d == 2 ) Then
+                      area = dx*(z(k)-z(k-1));  hn = y(j)-y(j-1);  at = at + area
+                      If ( sgn < 0 ) ytop = Max(ytop, y(j-1))
+                   Else
+                      area = dx*(y(j)-y(j-1));  hn = z(k)-z(k-1);  ar = ar + area
+                   End If
+                   Do e = 1, 3
+                      If ( e == d ) Cycle
+                      e2 = 6 - d - e
+                      If ( e == 1 ) f1 = f1 + area*wall_flux( uc(e), uc(e2), 0.5d0*hn, nu, &
+                           solid_id(ibm_obj_id, ii, jj, kk), 1d0 )
+                      If ( e == 2 ) f2 = f2 + area*wall_flux( uc(e), uc(e2), 0.5d0*hn, nu, &
+                           solid_id(ibm_obj_id, ii, jj, kk), 1d0 )
+                      If ( e == 3 ) f3 = f3 + area*wall_flux( uc(e), uc(e2), 0.5d0*hn, nu, &
+                           solid_id(ibm_obj_id, ii, jj, kk), 1d0 )
+                   End Do
+                End Do
+             End Do
+          End Do
+          tau_col(1,i,k) = f1;  tau_col(2,i,k) = f2;  tau_col(3,i,k) = f3
+          tau_col(4,i,k) = at;  tau_col(5,i,k) = ar;  tau_col(6,i,k) = ytop
+       End Do
+    End Do
+    !$acc update host(tau_col)
+
+    Allocate( lbuf(NTAU, nxm_global, nzm_global), gbuf(NTAU, nxm_global, nzm_global) )
+    lbuf = 0d0
+    Do k = 2, khi
+       kg = kg1_global(myid) + k - 2
+       If ( kg < 1 .Or. kg > nzm_global ) Cycle
+       Do i = 2, ihi
+          ig = ig1_global(myid) + i - 2
+          If ( ig < 1 .Or. ig > nxm_global ) Cycle
+          lbuf(:,ig,kg) = tau_col(:,i,k)
+       End Do
+    End Do
+    ! each column is owned by exactly one rank, so a SUM of the owner's values and zeros is exact
+    Call MPI_Reduce(lbuf, gbuf, NTAU*nxm_global*nzm_global, MPI_REAL8, MPI_SUM, 0, MPI_COMM_WORLD, ierr)
+
+    If ( myid == 0 ) Then
+       Allocate( gout(NTAU, nxm_global, nzm_global) )
+       gout = Real(gbuf, Int32)
+       Write(tau_funit) t
+       Write(tau_funit) gout
+       Flush(tau_funit)
+       tau_nwrit = tau_nwrit + 1
+       Deallocate( gout )
+    End If
+    Deallocate( lbuf, gbuf )
+
+  End Subroutine ibm_tau_output
+
+
+  Subroutine ibm_tau_finalize
+    If ( Allocated(tau_col) ) Then
+       !$acc exit data delete(tau_col)
+       Deallocate( tau_col )
+    End If
+    If ( myid == 0 .And. tau_funit > 0 ) Close(tau_funit)
+    tau_funit = -1
+  End Subroutine ibm_tau_finalize
 
 End Module ibm_stress

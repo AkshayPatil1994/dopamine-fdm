@@ -136,6 +136,9 @@ Ghost-cell or staircase immersed boundaries from a precomputed signed-distance f
 | `ks, nks` | required for `grid_type` 5–7 | Roughness sublayer height [m] and number of uniform cells in it. |
 | `nsampling` | `0` | IBM force output interval (`0` off). |
 | `ibm_surface_nsampling` | `0` | Interval of surface-field dumps (pressure, pressure/viscous force) to `ibm_surface/surface.<step>.bin` (`0` off). |
+| `ibm_tau_nsampling` | `0` | Staircase IBM only (`ibm_method=1`, `ibm_wall_model_flag=1`): every N steps write the applied wall-model stress per (x,z) column (sum of area·τ over the column's closed faces, tread/riser areas, top tread height) to `<ibm_tau_fileout>.bin` (float32, big-endian; reader `dopamine_post.ibm_tau`). Column sums equal the viscous part of `ibm_forces.csv`. `0` off. |
+| `ibm_tau_interval` | `0.0` | As `ibm_tau_nsampling` but every `ibm_tau_interval` time units (`0` off). |
+| `ibm_tau_fileout` | `'ibm_tau/tau'` | Output base name of the column stress dump. |
 | `smooth_ibm` | `0` | Jacobi smoothing passes on `phi` before the ghost lists are built; rounds sharp SDF corners to avoid Gibbs ringing. |
 
 ## INITIAL_CONDITIONS

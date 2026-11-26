@@ -13,6 +13,7 @@ Submodules (also reachable directly, e.g. `from dopamine_post.particles import P
     particles     Lagrangian point particles
     probes        line + slice probes
     ibm_surface   IBM surface samples
+    ibm_tau       column-integrated staircase IBM wall-model stress time series
     sdf           signed-distance-field reading/plotting/meshing
     uav           UAV actuator-disk path + drone geometry
     vortex        Q-criterion + iso-surface movies
@@ -28,6 +29,7 @@ from . import (
     fields,
     hit,
     ibm_surface,
+    ibm_tau,
     inflow,
     particles,
     probes,

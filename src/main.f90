@@ -12,6 +12,7 @@ Program dopamine
   Use reynolds_stress_budget
   Use time_stats
   Use probe_output
+  Use ibm_stress, Only : ibm_tau_init, ibm_tau_output, ibm_tau_finalize
   Use restart_output, Only : trim_restart_text_files
   Use vof_twofluid, Only : vof_flow_init, compute_time_step_vof
   
@@ -38,6 +39,7 @@ Program dopamine
 
   ! initialise slice/line probe output (resolve grid indices, open files)
   Call init_probes
+  Call ibm_tau_init
 
   ! two-fluid VOF state (density, pressure predictor, hydrostatic reference) from the initialised C and U,V,W
   If ( vof_flow >= 1 ) Call vof_flow_init
@@ -83,6 +85,9 @@ Program dopamine
      ! write 2-D slice and 1-D line probes (gated on slice_freq/line_freq)
      Call write_probes
 
+     ! column-integrated IBM wall-stress dump (gated on ibm_tau_nsampling/ibm_tau_interval)
+     Call ibm_tau_output
+
      ! stopping criteria: step-count based (nsteps>0) or time based (nsteps<0)
      If ( nsteps > 0 ) Then
         If ( istep >= nsteps ) Exit
@@ -94,6 +99,7 @@ Program dopamine
   End Do
 
   Call finalize_probes
+  Call ibm_tau_finalize
   Call finalize_rsb
   Call finalize_tavg
   Call finalize

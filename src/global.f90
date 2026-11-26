@@ -468,6 +468,11 @@ Module global
   Integer(Int32) :: nsampling             = 0
   Integer(Int32) :: ibm_force_unit        = -1
   Integer(Int32) :: ibm_surface_nsampling = 0
+  ! Column-integrated staircase wall-model stress dump (ibm_stress.f90): every ibm_tau_nsampling steps and/or
+  ! every ibm_tau_interval time units (0 = off), to <ibm_tau_fileout>.bin + _meta.txt
+  Integer(Int32) :: ibm_tau_nsampling = 0
+  Real   (Int64) :: ibm_tau_interval  = 0d0
+  Character(256) :: ibm_tau_fileout   = 'ibm_tau/tau'
 
   ! cfl_adaptive 0=fixed,1=adaptive: dt follows cfl_target/cfl_safety within [dt_min,dt_max]; cfl_current is
   ! the global max

@@ -165,6 +165,9 @@
   nks                 = 20,
   nsampling           = 0,   ! IBM force output interval (0=off)
   ibm_surface_nsampling = 0, ! surface field dump interval (0=off)
+  ibm_tau_nsampling = 0,     ! staircase wall-model stress per (x,z) column every N steps (0=off; ibm_method=1, ibm_wall_model_flag=1)
+  ibm_tau_interval  = 0.0,   ! ... or every ibm_tau_interval time units (0=off)
+  ibm_tau_fileout   = 'ibm_tau/tau', ! -> <fileout>.bin + <fileout>_meta.txt (reader: dopamine_post.ibm_tau)
   ibm_T_bc_type(0)    = 0,   ! 0 adiabatic | 1 isothermal (needs boussinesq_flag=1)
   ibm_T_wall(0)       = 0.0, ! [K]
   ibm_z0(0)           = 0.0, ! [m]; 0 = smooth log law
