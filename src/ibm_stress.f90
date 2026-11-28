@@ -42,6 +42,14 @@ Module ibm_stress
   Integer(Int32), Allocatable :: wc_idx(:,:), wc_img(:,:,:), wc_oid(:), wc_ok(:), wc_cs(:,:), wc_ce(:,:)
   Real(Int64),    Allocatable :: wc_nrm(:,:), wc_area(:), wc_d(:), wc_wgt(:,:,:), wc_us(:,:), wc_tau(:,:)
 
+  ! ibm_wm_mode = 1: wc_fa = shear force tau*A applied on the body by each wall cell (0 for a component without
+  ! a usable face), wc_no = number of its faces per component that are open and solved (not a domain-boundary
+  ! face of a non-periodic axis), gwm_* = its share per such face, fwm_* = the resulting momentum source of U, V, W
+  ! (kinematic, per unit volume); the closed-edge overrides are 0, set once (ovr_static)
+  Real(Int64), Allocatable :: wc_fa(:,:), wc_no(:,:)
+  Real(Int64), Allocatable, Dimension(:,:,:) :: fwm_u, fwm_v, fwm_w, gwm_x, gwm_y, gwm_z
+  Logical :: ovr_static = .False.
+
 Contains
 
   !> Allocate the override arrays: full size when the stress is used, one element otherwise (the viscous
@@ -51,9 +59,17 @@ Contains
     Logical, Intent(In) :: full
 
     If ( Allocated(ovr_u) ) Then
-       !$acc exit data delete(ovr_u,ovr_v,ovr_w,nu_const)
-       Deallocate( ovr_u, ovr_v, ovr_w, nu_const )
+       !$acc exit data delete(ovr_u,ovr_v,ovr_w,nu_const,fwm_u,fwm_v,fwm_w,gwm_x,gwm_y,gwm_z)
+       Deallocate( ovr_u, ovr_v, ovr_w, nu_const, fwm_u, fwm_v, fwm_w, gwm_x, gwm_y, gwm_z )
     End If
+    If ( full .And. ibm_wm_mode == 1 ) Then
+       Allocate( fwm_u(nx,nyg,nzg), fwm_v(nxg,ny,nzg), fwm_w(nxg,nyg,nz) )
+       Allocate( gwm_x(nxg,nyg,nzg), gwm_y(nxg,nyg,nzg), gwm_z(nxg,nyg,nzg) )
+    Else
+       Allocate( fwm_u(1,1,1), fwm_v(1,1,1), fwm_w(1,1,1), gwm_x(1,1,1), gwm_y(1,1,1), gwm_z(1,1,1) )
+    End If
+    fwm_u = 0d0;  fwm_v = 0d0;  fwm_w = 0d0;  gwm_x = 0d0;  gwm_y = 0d0;  gwm_z = 0d0
+    !$acc enter data copyin(fwm_u,fwm_v,fwm_w,gwm_x,gwm_y,gwm_z)
     If ( full ) Then
        Allocate( ovr_u(nx,nyg,nzg,4), ovr_v(nxg,ny,nzg,4), ovr_w(nxg,nyg,nz,4), nu_const(nxg,nyg,nzg) )
     Else
@@ -153,7 +169,15 @@ Contains
     Real(Int64), Intent(In) :: mu(nx,nyg,nzg), mv(nxg,ny,nzg), mw(nxg,nyg,nz), nu_cell(nxg,nyg,nzg)
 
     Integer(Int32) :: i, j, k
-    Real(Int64) :: nul, ua, ub
+    Real(Int64) :: nul, ua, ub, wsc
+
+    If ( ibm_wm_mode == 1 ) Then
+       Call ibm_wall_force(U, V, W, mu, mv, mw)
+       If ( ovr_static ) Return
+    End If
+    ! ibm_wm_mode = 1: the same closed edges, flux 0 (the shear enters as fwm_*)
+    wsc = Merge(0d0, 1d0, ibm_wm_mode == 1)
+    ovr_static = ( ibm_wm_mode == 1 )
 
     !$acc kernels present(ovr_u,ovr_v,ovr_w)
     ovr_u = ovr_none;  ovr_v = ovr_none;  ovr_w = ovr_none
@@ -169,13 +193,15 @@ Contains
              ua = U(i,j,k)
              ub = open_mean4( W(i,j,k-1), W(i,j,k), W(i+1,j,k-1), W(i+1,j,k), mw(i,j,k-1), mw(i,j,k), mw(i+1,j,k-1), mw(i+1,j,k) )
              If ( j-1 >= 2 ) Then;  If ( mu(i,j-1,k) < 0.5d0 ) &
-                ovr_u(i,j,k,1) = wall_flux(ua, ub, yg(j) - y(j-1), nul, face_id(phi, ibm_obj_id, i,j-1,k, i+1,j-1,k), 1d0);  End If
+                ovr_u(i,j,k,1) = wsc*wall_flux(ua, ub, yg(j) - y(j-1), nul, &
+                    face_id(phi, ibm_obj_id, i,j-1,k, i+1,j-1,k), 1d0);  End If
              If ( j+1 <= nyg-1 ) Then;  If ( mu(i,j+1,k) < 0.5d0 ) &
-                ovr_u(i,j,k,2) = wall_flux(ua, ub, y(j) - yg(j), nul, face_id(phi, ibm_obj_id, i,j+1,k, i+1,j+1,k), -1d0);  End If
+                ovr_u(i,j,k,2) = wsc*wall_flux(ua, ub, y(j) - yg(j), nul, &
+                    face_id(phi, ibm_obj_id, i,j+1,k, i+1,j+1,k), -1d0);  End If
              ub = open_mean4( V(i,j-1,k), V(i,j,k), V(i+1,j-1,k), V(i+1,j,k), mv(i,j-1,k), mv(i,j,k), mv(i+1,j-1,k), mv(i+1,j,k) )
-             If ( mu(i,j,k-1) < 0.5d0 ) ovr_u(i,j,k,3) = wall_flux(ua, ub, zg(k) - z(k-1), nul, &
+             If ( mu(i,j,k-1) < 0.5d0 ) ovr_u(i,j,k,3) = wsc*wall_flux(ua, ub, zg(k) - z(k-1), nul, &
                 face_id(phi, ibm_obj_id, i,j,k-1, i+1,j,k-1), 1d0)
-             If ( mu(i,j,k+1) < 0.5d0 ) ovr_u(i,j,k,4) = wall_flux(ua, ub, z(k) - zg(k), nul, &
+             If ( mu(i,j,k+1) < 0.5d0 ) ovr_u(i,j,k,4) = wsc*wall_flux(ua, ub, z(k) - zg(k), nul, &
                 face_id(phi, ibm_obj_id, i,j,k+1, i+1,j,k+1), -1d0)
           End Do
        End Do
@@ -190,14 +216,14 @@ Contains
              If ( nul <= 0d0 ) Cycle
              ua = V(i,j,k)
              ub = open_mean4( W(i,j,k-1), W(i,j,k), W(i,j+1,k-1), W(i,j+1,k), mw(i,j,k-1), mw(i,j,k), mw(i,j+1,k-1), mw(i,j+1,k) )
-             If ( mv(i-1,j,k) < 0.5d0 ) ovr_v(i,j,k,1) = wall_flux(ua, ub, xg(i) - x(i-1), nul, &
+             If ( mv(i-1,j,k) < 0.5d0 ) ovr_v(i,j,k,1) = wsc*wall_flux(ua, ub, xg(i) - x(i-1), nul, &
                 face_id(phi, ibm_obj_id, i-1,j,k, i-1,j+1,k), 1d0)
-             If ( mv(i+1,j,k) < 0.5d0 ) ovr_v(i,j,k,2) = wall_flux(ua, ub, x(i) - xg(i), nul, &
+             If ( mv(i+1,j,k) < 0.5d0 ) ovr_v(i,j,k,2) = wsc*wall_flux(ua, ub, x(i) - xg(i), nul, &
                 face_id(phi, ibm_obj_id, i+1,j,k, i+1,j+1,k), -1d0)
              ub = open_mean4( U(i-1,j,k), U(i,j,k), U(i-1,j+1,k), U(i,j+1,k), mu(i-1,j,k), mu(i,j,k), mu(i-1,j+1,k), mu(i,j+1,k) )
-             If ( mv(i,j,k-1) < 0.5d0 ) ovr_v(i,j,k,3) = wall_flux(ua, ub, zg(k) - z(k-1), nul, &
+             If ( mv(i,j,k-1) < 0.5d0 ) ovr_v(i,j,k,3) = wsc*wall_flux(ua, ub, zg(k) - z(k-1), nul, &
                 face_id(phi, ibm_obj_id, i,j,k-1, i,j+1,k-1), 1d0)
-             If ( mv(i,j,k+1) < 0.5d0 ) ovr_v(i,j,k,4) = wall_flux(ua, ub, z(k) - zg(k), nul, &
+             If ( mv(i,j,k+1) < 0.5d0 ) ovr_v(i,j,k,4) = wsc*wall_flux(ua, ub, z(k) - zg(k), nul, &
                 face_id(phi, ibm_obj_id, i,j,k+1, i,j+1,k+1), -1d0)
           End Do
        End Do
@@ -212,15 +238,17 @@ Contains
              If ( nul <= 0d0 ) Cycle
              ua = W(i,j,k)
              ub = open_mean4( V(i,j-1,k), V(i,j,k), V(i,j-1,k+1), V(i,j,k+1), mv(i,j-1,k), mv(i,j,k), mv(i,j-1,k+1), mv(i,j,k+1) )
-             If ( mw(i-1,j,k) < 0.5d0 ) ovr_w(i,j,k,1) = wall_flux(ua, ub, xg(i) - x(i-1), nul, &
+             If ( mw(i-1,j,k) < 0.5d0 ) ovr_w(i,j,k,1) = wsc*wall_flux(ua, ub, xg(i) - x(i-1), nul, &
                 face_id(phi, ibm_obj_id, i-1,j,k, i-1,j,k+1), 1d0)
-             If ( mw(i+1,j,k) < 0.5d0 ) ovr_w(i,j,k,2) = wall_flux(ua, ub, x(i) - xg(i), nul, &
+             If ( mw(i+1,j,k) < 0.5d0 ) ovr_w(i,j,k,2) = wsc*wall_flux(ua, ub, x(i) - xg(i), nul, &
                 face_id(phi, ibm_obj_id, i+1,j,k, i+1,j,k+1), -1d0)
              ub = open_mean4( U(i-1,j,k), U(i,j,k), U(i-1,j,k+1), U(i,j,k+1), mu(i-1,j,k), mu(i,j,k), mu(i-1,j,k+1), mu(i,j,k+1) )
              If ( j-1 >= 2 ) Then;  If ( mw(i,j-1,k) < 0.5d0 ) &
-                ovr_w(i,j,k,3) = wall_flux(ua, ub, yg(j) - y(j-1), nul, face_id(phi, ibm_obj_id, i,j-1,k, i,j-1,k+1), 1d0);  End If
+                ovr_w(i,j,k,3) = wsc*wall_flux(ua, ub, yg(j) - y(j-1), nul, &
+                    face_id(phi, ibm_obj_id, i,j-1,k, i,j-1,k+1), 1d0);  End If
              If ( j+1 <= nyg-1 ) Then;  If ( mw(i,j+1,k) < 0.5d0 ) &
-                ovr_w(i,j,k,4) = wall_flux(ua, ub, y(j) - yg(j), nul, face_id(phi, ibm_obj_id, i,j+1,k, i,j+1,k+1), -1d0);  End If
+                ovr_w(i,j,k,4) = wsc*wall_flux(ua, ub, y(j) - yg(j), nul, &
+                    face_id(phi, ibm_obj_id, i,j+1,k, i,j+1,k+1), -1d0);  End If
           End Do
        End Do
     End Do
@@ -230,13 +258,13 @@ Contains
 
   !> Loads on the staircase body (ibm_method = 1): pressure on closed faces (linear extrapolation of the two
   !  fluid cells normal to the face) and wall shear: log-law stress if ibm_wall_model_flag = 1, else (nu +
-  !  nu_t) u/(h/2); the impulse column is NaN
+  !  nu_t) u/(h/2), with ibm_wm_mode = 1 the force applied at the last stage; the impulse column is NaN
   Subroutine ibm_stair_forces(U, V, W, Fx_ibm, Fy_ibm, Fz_ibm, Fx_pres, Fy_pres, Fz_pres, Fx_visc, Fy_visc, Fz_visc)
 
     Real(Int64), Intent(In)  :: U(nx,nyg,nzg), V(nxg,ny,nzg), W(nxg,nyg,nz)
     Real(Int64), Intent(Out) :: Fx_ibm, Fy_ibm, Fz_ibm, Fx_pres, Fy_pres, Fz_pres, Fx_visc, Fy_visc, Fz_visc
 
-    Integer(Int32) :: i, j, k, d, e, e2, sgn, ii, jj, kk, ihi, khi, de(3)
+    Integer(Int32) :: i, j, k, d, e, e2, sgn, ii, jj, kk, ihi, khi, n, de(3)
     Real(Int64) :: lpres(3), lvisc(3), gp(3), gv(3), uc(3), area, hn
     Logical :: skip_x, skip_z
 
@@ -282,6 +310,18 @@ Contains
        End Do
     End Do
 
+    If ( ibm_wm_mode == 1 ) Then
+       !$acc update host(wc_fa)
+       lvisc = 0d0
+       Do k = 2, khi
+          Do i = 2, ihi
+             Do n = wc_cs(i,k), wc_ce(i,k)
+                lvisc = lvisc + wc_fa(:,n)
+             End Do
+          End Do
+       End Do
+    End If
+
     Fx_ibm = ieee_value(1d0, ieee_quiet_nan);  Fy_ibm = Fx_ibm;  Fz_ibm = Fx_ibm
     Call MPI_Allreduce(lpres, gp, 3, MPI_real8, MPI_SUM, MPI_COMM_WORLD, ierr)
     Call MPI_Allreduce(lvisc, gv, 3, MPI_real8, MPI_SUM, MPI_COMM_WORLD, ierr)
@@ -295,15 +335,17 @@ Contains
   !> Build the near-wall cell list (host, static geometry); no-op unless ibm_wm_sample
   Subroutine ibm_wall_cells_init
 
-    Integer(Int32) :: i, j, k, n, d, sgn, m, ii, jj, kk, de(3), nfb, gfb
+    Integer(Int32) :: i, j, k, n, d, sgn, m, ii, jj, kk, ig, kg, de(3), nfb, gfb, nin
     Real(Int64) :: nv(3), xb(3), xs(3), a, dd, dstep
     Logical :: ok
 
     If ( .Not. ibm_wm_sample .Or. Allocated(wc_idx) ) Return
 
+    ! the upper ghost columns (i = nxg, k = nzg) are included: the face gather of ibm_wall_force reaches them
+    ! on ranks whose U (W) has nxg (nzg) points, and every input they need is in the extended copies
     n_wc = 0
-    Do k = 2, nzg-1
-       Do i = 2, nxg-1
+    Do k = 2, nzg
+       Do i = 2, nxg
           Do j = 2, nyg-1
              If ( near_wall(i,j,k) ) n_wc = n_wc + 1
           End Do
@@ -311,12 +353,13 @@ Contains
     End Do
     Allocate( wc_idx(3,n_wc), wc_img(3,3,n_wc), wc_oid(n_wc), wc_ok(n_wc), wc_cs(nxg,nzg), wc_ce(nxg,nzg) )
     Allocate( wc_nrm(3,n_wc), wc_area(n_wc), wc_d(n_wc), wc_wgt(8,3,n_wc), wc_us(3,n_wc), wc_tau(3,n_wc) )
-    wc_img = 1;  wc_wgt = 0d0;  wc_us = 0d0;  wc_tau = 0d0
+    Allocate( wc_fa(3,n_wc), wc_no(3,n_wc) )
+    wc_img = 1;  wc_wgt = 0d0;  wc_us = 0d0;  wc_tau = 0d0;  wc_fa = 0d0
     wc_cs = 1;  wc_ce = 0
 
     n = 0;  nfb = 0
-    Do k = 2, nzg-1
-       Do i = 2, nxg-1
+    Do k = 2, nzg
+       Do i = 2, nxg
           wc_cs(i,k) = n + 1
           Do j = 2, nyg-1
              If ( .Not. near_wall(i,j,k) ) Cycle
@@ -328,21 +371,29 @@ Contains
              Do d = 1, 3
                 Do sgn = -1, 1, 2
                    de = 0;  de(d) = sgn
-                   If ( phi(i+de(1),j+de(2),k+de(3)) < 0d0 ) a = a + face_area(d, j, k)*face_nd(i, j, k, d, de)
+                   If ( phie(i+de(1),j+de(2),k+de(3)) < 0d0 ) a = a + face_area(d, j, k)*face_nd(i, j, k, d, de)
                 End Do
              End Do
              wc_area(n) = a
+             ig = ig1_global(myid) + i - 2;  kg = kg1_global(myid) + k - 2
+             wc_no(1,n) = n_open(phie(i-1,j,k), ig > 1 .Or. x_bc_type == 0) + &
+                          n_open(phie(i+1,j,k), ig < nxm_global .Or. x_bc_type == 0)
+             wc_no(2,n) = n_open(phie(i,j-1,k), j > 2) + n_open(phie(i,j+1,k), j < nyg-1)
+             wc_no(3,n) = n_open(phie(i,j,k-1), kg > 1 .Or. z_bc_type == 0) + &
+                          n_open(phie(i,j,k+1), kg < nzm_global .Or. z_bc_type == 0)
              wc_oid(n)  = 0
              Do d = 1, 3
                 Do sgn = -1, 1, 2
                    de = 0;  de(d) = sgn
                    ii = i + de(1);  jj = j + de(2);  kk = k + de(3)
-                   If ( phi(ii,jj,kk) < 0d0 ) wc_oid(n) = Max( wc_oid(n), solid_id(ibm_obj_id, ii, jj, kk) )
+                   ! ibm_obj_id has one ghost plane: beyond it the id of the neighbouring solid cell is used
+                   If ( phie(ii,jj,kk) < 0d0 ) wc_oid(n) = Max( wc_oid(n), &
+                        solid_id(ibm_obj_id, Min(ii,nxg), jj, Min(kk,nzg)) )
                 End Do
              End Do
              ! foot point on the surface, then outward along n until all three stencils are fluid
-             xb = (/ xge(i), yg(j), zge(k) /) - phi(i,j,k)*nv
-             dstep = 0.25d0*Max( dx, y(j)-y(j-1), z(k)-z(k-1) )
+             xb = (/ xge(i), yg(j), zge(k) /) - phie(i,j,k)*nv
+             dstep = 0.25d0*Max( dx, y(j)-y(j-1), ze(k)-ze(k-1) )
              ok = .False.
              Do m = 0, 4
                 dd = ibm_wm_dm + Real(m,Int64)*dstep
@@ -353,27 +404,35 @@ Contains
              If ( ok ) Then
                 wc_ok(n) = 1;  wc_d(n) = dd
              Else
-                wc_ok(n) = 0;  wc_d(n) = Max( phi(i,j,k), 0.5d0*Min(dx, y(j)-y(j-1), z(k)-z(k-1)) )
+                wc_ok(n) = 0;  wc_d(n) = Max( phie(i,j,k), 0.5d0*Min(dx, y(j)-y(j-1), ze(k)-ze(k-1)) )
                 wc_img(:,:,n) = 1;  wc_wgt(:,:,n) = 0d0
-                nfb = nfb + 1
+                If ( i < nxg .And. k < nzg ) nfb = nfb + 1
              End If
           End Do
           wc_ce(i,k) = n
        End Do
     End Do
 
+    nin = Count( wc_idx(1,:) < nxg .And. wc_idx(3,:) < nzg )
     Call MPI_Reduce(nfb, gfb, 1, MPI_INTEGER, MPI_SUM, 0, MPI_COMM_WORLD, ierr)
-    Call MPI_Reduce(n_wc, n, 1, MPI_INTEGER, MPI_SUM, 0, MPI_COMM_WORLD, ierr)
+    Call MPI_Reduce(nin, n, 1, MPI_INTEGER, MPI_SUM, 0, MPI_COMM_WORLD, ierr)
     If ( myid == 0 ) Write(*,'(A,I0,A,ES10.3,A,I0,A)') ' IBM wall cells: ', n, ', sampled at ', ibm_wm_dm, &
          ' m along the normal; ', gfb, ' without a fluid stencil (cell-centre fallback)'
-    !$acc enter data copyin(wc_idx,wc_img,wc_oid,wc_ok,wc_cs,wc_ce,wc_nrm,wc_area,wc_d,wc_wgt,wc_us,wc_tau)
+    !$acc enter data copyin(wc_idx,wc_img,wc_oid,wc_ok,wc_cs,wc_ce,wc_nrm,wc_area,wc_d,wc_wgt,wc_us,wc_tau,wc_fa,wc_no)
 
   Contains
 
+    !> 1 when the face to a neighbour with SDF ph is open and solved, else 0
+    Real(Int64) Function n_open(ph, solved)
+      Real(Int64), Intent(In) :: ph
+      Logical,     Intent(In) :: solved
+      n_open = Merge(1d0, 0d0, ph >= 0d0 .And. solved)
+    End Function n_open
+
     Logical Function near_wall(i, j, k)
       Integer(Int32), Intent(In) :: i, j, k
-      near_wall = ( phi(i,j,k) >= 0d0 ) .And. &
-                  ( Min( phi(i-1,j,k), phi(i+1,j,k), phi(i,j-1,k), phi(i,j+1,k), phi(i,j,k-1), phi(i,j,k+1) ) < 0d0 )
+      near_wall = ( phie(i,j,k) >= 0d0 ) .And. &
+                  ( Min( phie(i-1,j,k), phie(i+1,j,k), phie(i,j-1,k), phie(i,j+1,k), phie(i,j,k-1), phie(i,j,k+1) ) < 0d0 )
     End Function near_wall
 
     !> |n_d| of the surface normal at the closed face of (i,j,k) towards de: one-sided difference across the
@@ -394,9 +453,9 @@ Contains
     Real(Int64) Function face_area(d, j, k)
       Integer(Int32), Intent(In) :: d, j, k
       If ( d == 1 ) Then
-         face_area = (y(j)-y(j-1))*(z(k)-z(k-1))
+         face_area = (y(j)-y(j-1))*(ze(k)-ze(k-1))
       Else If ( d == 2 ) Then
-         face_area = dx*(z(k)-z(k-1))
+         face_area = dx*(ze(k)-ze(k-1))
       Else
          face_area = dx*(y(j)-y(j-1))
       End If
@@ -460,9 +519,9 @@ Contains
           u3 = trilinear_interp(Wext, wc_wgt(:,3,n), wc_img(:,3,n), ee)
        Else
           i = wc_idx(1,n);  j = wc_idx(2,n);  k = wc_idx(3,n)
-          u1 = 0.5d0*( U(i-1,j,k) + U(i,j,k) )
-          u2 = 0.5d0*( V(i,j-1,k) + V(i,j,k) )
-          u3 = 0.5d0*( W(i,j,k-1) + W(i,j,k) )
+          u1 = 0.5d0*( Uext(i-1,j,k) + Uext(i,j,k) )
+          u2 = 0.5d0*( Vext(i,j-1,k) + Vext(i,j,k) )
+          u3 = 0.5d0*( Wext(i,j,k-1) + Wext(i,j,k) )
        End If
        un = u1*wc_nrm(1,n) + u2*wc_nrm(2,n) + u3*wc_nrm(3,n)
        t1 = u1 - un*wc_nrm(1,n);  t2 = u2 - un*wc_nrm(2,n);  t3 = u3 - un*wc_nrm(3,n)
@@ -481,6 +540,75 @@ Contains
     End Do
 
   End Subroutine ibm_wall_sample
+
+  !> ibm_wm_mode = 1: sample, then give each wall cell's shear force tau*A (A its true surface share) to its open
+  !  faces of each component in equal parts, as a momentum source of the face's control volume. The total
+  !  is exactly tau*A_true along the local tangent; on a flat wall it is the edge flux of ibm_wm_mode = 0
+  Subroutine ibm_wall_force(U, V, W, mu, mv, mw)
+
+    Real(Int64), Intent(In) :: U(nx,nyg,nzg), V(nxg,ny,nzg), W(nxg,nyg,nz)
+    Real(Int64), Intent(In) :: mu(nx,nyg,nzg), mv(nxg,ny,nzg), mw(nxg,nyg,nz)
+    Integer(Int32) :: n, i, j, k
+
+    If ( .Not. Allocated(wc_idx) ) Call ibm_wall_cells_init
+    Call ibm_wall_sample(U, V, W)
+
+    !$acc kernels present(gwm_x,gwm_y,gwm_z)
+    gwm_x = 0d0;  gwm_y = 0d0;  gwm_z = 0d0
+    !$acc end kernels
+    !$acc parallel loop gang vector private(i,j,k) present(wc_idx,wc_tau,wc_area,wc_no,wc_fa,gwm_x,gwm_y,gwm_z)
+    Do n = 1, n_wc
+       i = wc_idx(1,n);  j = wc_idx(2,n);  k = wc_idx(3,n)
+       wc_fa(1,n) = Merge(wc_tau(1,n)*wc_area(n), 0d0, wc_no(1,n) > 0.5d0)
+       wc_fa(2,n) = Merge(wc_tau(2,n)*wc_area(n), 0d0, wc_no(2,n) > 0.5d0)
+       wc_fa(3,n) = Merge(wc_tau(3,n)*wc_area(n), 0d0, wc_no(3,n) > 0.5d0)
+       gwm_x(i,j,k) = wc_fa(1,n)/Max(wc_no(1,n), 1d0)
+       gwm_y(i,j,k) = wc_fa(2,n)/Max(wc_no(2,n), 1d0)
+       gwm_z(i,j,k) = wc_fa(3,n)/Max(wc_no(3,n), 1d0)
+    End Do
+
+    ! force on the fluid = - force on the body; a closed face (mask 0) takes nothing
+    !$acc parallel loop collapse(3) present(fwm_u,gwm_x,mu,y,z)
+    Do k = 2, nzg-1
+       Do j = 2, nyg-1
+          Do i = 2, nx-1
+             fwm_u(i,j,k) = -mu(i,j,k)*( gwm_x(i,j,k) + gwm_x(i+1,j,k) )/( dx*(y(j)-y(j-1))*(z(k)-z(k-1)) )
+          End Do
+       End Do
+    End Do
+    !$acc parallel loop collapse(3) present(fwm_v,gwm_y,mv,yg,z)
+    Do k = 2, nzg-1
+       Do j = 2, ny-1
+          Do i = 2, nxg-1
+             fwm_v(i,j,k) = -mv(i,j,k)*( gwm_y(i,j,k) + gwm_y(i,j+1,k) )/( dx*(yg(j+1)-yg(j))*(z(k)-z(k-1)) )
+          End Do
+       End Do
+    End Do
+    !$acc parallel loop collapse(3) present(fwm_w,gwm_z,mw,y,zg)
+    Do k = 2, nz-1
+       Do j = 2, nyg-1
+          Do i = 2, nxg-1
+             fwm_w(i,j,k) = -mw(i,j,k)*( gwm_z(i,j,k) + gwm_z(i,j,k+1) )/( dx*(y(j)-y(j-1))*(zg(k+1)-zg(k)) )
+          End Do
+       End Do
+    End Do
+
+  End Subroutine ibm_wall_force
+
+
+  !> Add the ibm_wm_mode = 1 wall-shear source to the momentum right-hand sides
+  Subroutine ibm_wall_add_rhs(Fu, Fv, Fw)
+
+    Real(Int64), Intent(InOut) :: Fu(2:nx-1,2:nyg-1,2:nzg-1), Fv(2:nxg-1,2:ny-1,2:nzg-1), Fw(2:nxg-1,2:nyg-1,2:nz-1)
+
+    If ( ibm_wm_mode /= 1 ) Return
+    !$acc kernels present(Fu,Fv,Fw,fwm_u,fwm_v,fwm_w)
+    Fu = Fu + fwm_u(2:nx-1,2:nyg-1,2:nzg-1)
+    Fv = Fv + fwm_v(2:nxg-1,2:ny-1,2:nzg-1)
+    Fw = Fw + fwm_w(2:nxg-1,2:nyg-1,2:nz-1)
+    !$acc end kernels
+
+  End Subroutine ibm_wall_add_rhs
 
   !> Open <ibm_tau_fileout>.bin (appended on restart), write <ibm_tau_fileout>_meta.txt and _geom.bin. No-op
   !  unless the staircase wall model is active and ibm_tau_nsampling > 0 or ibm_tau_interval > 0
@@ -644,7 +772,7 @@ Contains
 
     ! one gang per column, the y-sweep sequential: no atomics; same stencil as ibm_stair_forces
     !$acc parallel loop collapse(2) gang vector private(uc,de,f1,f2,f3,p1,p2,p3,s1,s2,s3,sa,pf,area,hn) &
-    !$acc present(U,V,W,P,phi,ibm_obj_id,y,z,tau_col,wc_cs,wc_ce,wc_area,wc_us)
+    !$acc present(U,V,W,P,phi,ibm_obj_id,y,z,tau_col,wc_cs,wc_ce,wc_area,wc_us,wc_fa)
     Do k = 2, nzg-1
        Do i = 2, nxg-1
           f1 = 0d0;  f2 = 0d0;  f3 = 0d0;  p1 = 0d0;  p2 = 0d0;  p3 = 0d0
@@ -691,6 +819,12 @@ Contains
           End Do
           If ( sa > 0d0 ) Then
              s1 = s1/sa;  s2 = s2/sa;  s3 = s3/sa
+          End If
+          If ( ibm_wm_mode == 1 ) Then
+             f1 = 0d0;  f2 = 0d0;  f3 = 0d0
+             Do n = wc_cs(i,k), wc_ce(i,k)
+                f1 = f1 + wc_fa(1,n);  f2 = f2 + wc_fa(2,n);  f3 = f3 + wc_fa(3,n)
+             End Do
           End If
           tau_col(1,i,k) = f1;  tau_col(2,i,k) = f2;  tau_col(3,i,k) = f3
           tau_col(4,i,k) = p1;  tau_col(5,i,k) = p2;  tau_col(6,i,k) = p3

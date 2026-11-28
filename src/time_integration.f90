@@ -11,7 +11,7 @@ Module time_integration
   Use wallmodel
   Use sgs_models
   Use ibm
-  Use ibm_stress,       Only : ibm_stress_update, nu_const, ibm_stair_forces, ovr_u, ovr_v, ovr_w
+  Use ibm_stress,       Only : ibm_stress_update, nu_const, ibm_stair_forces, ovr_u, ovr_v, ovr_w, ibm_wall_add_rhs
   Use vof_pressure,     Only : vp_project_staircase, vp_mu, vp_mv, vp_mw
   Use scalar_transport,  Only : compute_rhs_scalar, apply_scalar_bc
   Use thermal_transport, Only : compute_rhs_temperature, apply_temperature_bc
@@ -229,6 +229,7 @@ Contains
     Call compute_rhs_u(U,V,W,Fu1)
     Call compute_rhs_v(U,V,W,Fv1)
     Call compute_rhs_w(U,V,W,Fw1)
+    Call ibm_wall_add_rhs(Fu1, Fv1, Fw1)
     Call profiler_stop(PROF_RHS)
 
     ! Scalar RHS from the same stage-start state (C, T, U,V,W) as the momentum RHS so the scalar RK3 sees
@@ -369,6 +370,7 @@ Contains
     Call compute_rhs_u(U,V,W,Fu2)
     Call compute_rhs_v(U,V,W,Fv2)
     Call compute_rhs_w(U,V,W,Fw2)
+    Call ibm_wall_add_rhs(Fu2, Fv2, Fw2)
     Call profiler_stop(PROF_RHS)
 
     ! Scalar RHS from the same stage-start state (C, T, U,V,W) as the momentum RHS so the scalar RK3 sees
@@ -501,6 +503,7 @@ Contains
     Call compute_rhs_u(U,V,W,Fu3)
     Call compute_rhs_v(U,V,W,Fv3)
     Call compute_rhs_w(U,V,W,Fw3)
+    Call ibm_wall_add_rhs(Fu3, Fv3, Fw3)
     Call profiler_stop(PROF_RHS)
 
     ! Scalar RHS from the same stage-start state (C, T, U,V,W) as the momentum RHS so the scalar RK3 sees

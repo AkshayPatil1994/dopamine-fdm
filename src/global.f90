@@ -476,6 +476,10 @@ Module global
   ! Distance (m) from the true surface (SDF) along its normal at which the near-wall cells sample the resolved
   ! velocity for the surface-aligned log law; <= 0 = 1.5*Max(dx,dz)
   Real   (Int64) :: ibm_wm_dm = 0d0
+  ! Staircase wall model: 0 = log law per closed edge from the first-cell velocity along the grid axes; 1 = log
+  ! law from the velocity sampled ibm_wm_dm along the surface normal, applied as a force tau*A_true along the
+  ! local tangent in each near-wall cell (no shear on the stair faces themselves)
+  Integer(Int32) :: ibm_wm_mode = 0
 
   ! cfl_adaptive 0=fixed,1=adaptive: dt follows cfl_target/cfl_safety within [dt_min,dt_max]; cfl_current is
   ! the global max

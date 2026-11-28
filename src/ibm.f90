@@ -1325,7 +1325,7 @@ Contains
     dmin_h = Min( x_global(2)-x_global(1), z_global(2)-z_global(1) )
     Eloc   = 2 + Ceiling( Real(n_image_layers,8)*dymin / dmin_h )
     ibm_wm_sample = ( ibm_method == 1 .And. ibm_wall_model_flag == 1 .And. vof_flow < 1 .And. &
-                      ( ibm_tau_nsampling > 0 .Or. ibm_tau_interval > 0d0 ) )
+                      ( ibm_tau_nsampling > 0 .Or. ibm_tau_interval > 0d0 .Or. ibm_wm_mode == 1 ) )
     If ( ibm_wm_sample ) Then
        dmax_h = Max( x_global(2)-x_global(1), z_global(2)-z_global(1) )
        If ( ibm_wm_dm <= 0d0 ) ibm_wm_dm = 1.5d0*dmax_h
