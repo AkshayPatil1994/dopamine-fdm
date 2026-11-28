@@ -6,7 +6,10 @@ Module ibm_stress
   Use mpi
   Use ieee_arithmetic, Only : ieee_value, ieee_quiet_nan
   Use wallmodel, Only : solve_u_tau_reichardt, solve_u_tau_rough
-  Use ibm, Only : dup_cell_flags
+  Use ibm, Only : dup_cell_flags, ibm_wm_sample, ibm_E, phie, xe, xge, ze, zge, Uext, Vext, Wext, stencil_out, &
+                  ext_fx_lo, ext_fx_hi, ext_cx_lo, ext_cx_hi, ext_fz_lo, ext_fz_hi, ext_cz_lo, ext_cz_hi, &
+                  compute_normal_at_cc, find_stencil_u, find_stencil_v, find_stencil_w, trilinear_weights_u, &
+                  trilinear_weights_v, trilinear_weights_w, trilinear_interp, ibm_fill_ext_uvw
 
   Implicit None
 
@@ -17,14 +20,27 @@ Module ibm_stress
   Real(Int64), Allocatable, Dimension(:,:,:,:) :: ovr_u, ovr_v, ovr_w
   Real(Int64), Allocatable, Dimension(:,:,:)   :: nu_const
 
-  ! Column-integrated wall-stress dump (ibm_tau_nsampling / ibm_tau_interval): per interior (x,z) column,
-  ! fields 1-3 = sum over the column's closed faces of area*tau_i (kinematic, m^4/s^2), 4 = closed y-face
-  ! (tread) area, 5 = closed x/z-face (riser) area, 6 = y of the highest tread with fluid above it (-1e30 if
-  ! none). Same stress evaluation as ibm_stair_forces, so sum(fields 1-3) = (Fx,Fy,Fz)_visc of ibm_forces.csv
-  Integer(Int32), Parameter :: NTAU = 6
+  ! Column-integrated wall-stress dump (ibm_tau_nsampling / ibm_tau_interval), forces on the body per interior
+  ! (x,z) column (kinematic, m^4/s^2): fields 1-3 = applied wall-model shear, 4-6 = staircase pressure, 7-9 =
+  ! velocity sampled ibm_wm_dm from the surface along its normal (wall-cell area weighted). Same evaluation
+  ! as ibm_stair_forces, so the column sums of 1-3 and 4-6 are (Fx,Fy,Fz)_visc and _pres of ibm_forces.csv.
+  ! Static fields (_geom.bin, NGEO): tread area, riser area, y of the highest tread with fluid above (-1e30 if
+  ! none), area-weighted unit normal (3), true surface area, sampling distance, fraction with a fluid stencil
+  Integer(Int32), Parameter :: NTAU = 9, NGEO = 9
   Integer(Int32) :: tau_funit = -1, tau_nwrit = 0
   Real(Int64)    :: tau_tnext = 0d0
   Real(Int64), Allocatable, Dimension(:,:,:) :: tau_col
+
+  ! Near-wall fluid cells (a solid face-neighbour), ordered by column: wc_cs/wc_ce = first/last entry of column
+  ! (i,k), empty when wc_ce < wc_cs. Per cell: indices, unit normal grad(phi), share of the true surface
+  ! A = sum over its closed faces of A_f |n_d| with n the normal at that face (exact over a staircase period
+  ! of a plane), distance of the sample point from the surface, solid id, and the U/V/W stencil anchors and
+  ! weights at the sample point; wc_ok = 0: no fluid stencil within reach, the cell-centre velocity at
+  ! distance phi is sampled instead. wc_us = sampled velocity, wc_tau = log-law shear on the wall (kinematic,
+  ! along the tangential wc_us)
+  Integer(Int32) :: n_wc = 0
+  Integer(Int32), Allocatable :: wc_idx(:,:), wc_img(:,:,:), wc_oid(:), wc_ok(:), wc_cs(:,:), wc_ce(:,:)
+  Real(Int64),    Allocatable :: wc_nrm(:,:), wc_area(:), wc_d(:), wc_wgt(:,:,:), wc_us(:,:), wc_tau(:,:)
 
 Contains
 
@@ -275,19 +291,250 @@ Contains
   End Subroutine ibm_stair_forces
 
 
-  !> Open <ibm_tau_fileout>.bin (appended on restart) and write <ibm_tau_fileout>_meta.txt. No-op unless the
-  !  staircase wall model is active and ibm_tau_nsampling > 0 or ibm_tau_interval > 0
+
+  !> Build the near-wall cell list (host, static geometry); no-op unless ibm_wm_sample
+  Subroutine ibm_wall_cells_init
+
+    Integer(Int32) :: i, j, k, n, d, sgn, m, ii, jj, kk, de(3), nfb, gfb
+    Real(Int64) :: nv(3), xb(3), xs(3), a, dd, dstep
+    Logical :: ok
+
+    If ( .Not. ibm_wm_sample .Or. Allocated(wc_idx) ) Return
+
+    n_wc = 0
+    Do k = 2, nzg-1
+       Do i = 2, nxg-1
+          Do j = 2, nyg-1
+             If ( near_wall(i,j,k) ) n_wc = n_wc + 1
+          End Do
+       End Do
+    End Do
+    Allocate( wc_idx(3,n_wc), wc_img(3,3,n_wc), wc_oid(n_wc), wc_ok(n_wc), wc_cs(nxg,nzg), wc_ce(nxg,nzg) )
+    Allocate( wc_nrm(3,n_wc), wc_area(n_wc), wc_d(n_wc), wc_wgt(8,3,n_wc), wc_us(3,n_wc), wc_tau(3,n_wc) )
+    wc_img = 1;  wc_wgt = 0d0;  wc_us = 0d0;  wc_tau = 0d0
+    wc_cs = 1;  wc_ce = 0
+
+    n = 0;  nfb = 0
+    Do k = 2, nzg-1
+       Do i = 2, nxg-1
+          wc_cs(i,k) = n + 1
+          Do j = 2, nyg-1
+             If ( .Not. near_wall(i,j,k) ) Cycle
+             n = n + 1
+             wc_idx(:,n) = (/ i, j, k /)
+             Call compute_normal_at_cc(i, j, k, nv(1), nv(2), nv(3))
+             wc_nrm(:,n) = nv
+             a = 0d0
+             Do d = 1, 3
+                Do sgn = -1, 1, 2
+                   de = 0;  de(d) = sgn
+                   If ( phi(i+de(1),j+de(2),k+de(3)) < 0d0 ) a = a + face_area(d, j, k)*face_nd(i, j, k, d, de)
+                End Do
+             End Do
+             wc_area(n) = a
+             wc_oid(n)  = 0
+             Do d = 1, 3
+                Do sgn = -1, 1, 2
+                   de = 0;  de(d) = sgn
+                   ii = i + de(1);  jj = j + de(2);  kk = k + de(3)
+                   If ( phi(ii,jj,kk) < 0d0 ) wc_oid(n) = Max( wc_oid(n), solid_id(ibm_obj_id, ii, jj, kk) )
+                End Do
+             End Do
+             ! foot point on the surface, then outward along n until all three stencils are fluid
+             xb = (/ xge(i), yg(j), zge(k) /) - phi(i,j,k)*nv
+             dstep = 0.25d0*Max( dx, y(j)-y(j-1), z(k)-z(k-1) )
+             ok = .False.
+             Do m = 0, 4
+                dd = ibm_wm_dm + Real(m,Int64)*dstep
+                xs = xb + dd*nv
+                Call sample_stencils(xs, wc_img(:,:,n), wc_wgt(:,:,n), ok)
+                If ( ok ) Exit
+             End Do
+             If ( ok ) Then
+                wc_ok(n) = 1;  wc_d(n) = dd
+             Else
+                wc_ok(n) = 0;  wc_d(n) = Max( phi(i,j,k), 0.5d0*Min(dx, y(j)-y(j-1), z(k)-z(k-1)) )
+                wc_img(:,:,n) = 1;  wc_wgt(:,:,n) = 0d0
+                nfb = nfb + 1
+             End If
+          End Do
+          wc_ce(i,k) = n
+       End Do
+    End Do
+
+    Call MPI_Reduce(nfb, gfb, 1, MPI_INTEGER, MPI_SUM, 0, MPI_COMM_WORLD, ierr)
+    Call MPI_Reduce(n_wc, n, 1, MPI_INTEGER, MPI_SUM, 0, MPI_COMM_WORLD, ierr)
+    If ( myid == 0 ) Write(*,'(A,I0,A,ES10.3,A,I0,A)') ' IBM wall cells: ', n, ', sampled at ', ibm_wm_dm, &
+         ' m along the normal; ', gfb, ' without a fluid stencil (cell-centre fallback)'
+    !$acc enter data copyin(wc_idx,wc_img,wc_oid,wc_ok,wc_cs,wc_ce,wc_nrm,wc_area,wc_d,wc_wgt,wc_us,wc_tau)
+
+  Contains
+
+    Logical Function near_wall(i, j, k)
+      Integer(Int32), Intent(In) :: i, j, k
+      near_wall = ( phi(i,j,k) >= 0d0 ) .And. &
+                  ( Min( phi(i-1,j,k), phi(i+1,j,k), phi(i,j-1,k), phi(i,j+1,k), phi(i,j,k-1), phi(i,j,k+1) ) < 0d0 )
+    End Function near_wall
+
+    !> |n_d| of the surface normal at the closed face of (i,j,k) towards de: one-sided difference across the
+    !  face, central differences at the fluid cell along it. Exact on a plane like the cell-centre normal, but
+    !  in a concave corner each face keeps its own wall's normal, so the two walls are not merged into one
+    Real(Int64) Function face_nd(i, j, k, d, de)
+      Integer(Int32), Intent(In) :: i, j, k, d, de(3)
+      Real(Int64) :: g(3)
+      g(1) = ( phie(i+1,j,k) - phie(i-1,j,k) )/( xge(i+1) - xge(i-1) )
+      g(2) = ( phie(i,j+1,k) - phie(i,j-1,k) )/( yg(j+1) - yg(j-1) )
+      g(3) = ( phie(i,j,k+1) - phie(i,j,k-1) )/( zge(k+1) - zge(k-1) )
+      If ( d == 1 ) g(1) = ( phie(i+de(1),j,k) - phie(i,j,k) )/( xge(i+de(1)) - xge(i) )
+      If ( d == 2 ) g(2) = ( phie(i,j+de(2),k) - phie(i,j,k) )/( yg(j+de(2)) - yg(j) )
+      If ( d == 3 ) g(3) = ( phie(i,j,k+de(3)) - phie(i,j,k) )/( zge(k+de(3)) - zge(k) )
+      face_nd = Abs(g(d))/Max( Sqrt(g(1)**2 + g(2)**2 + g(3)**2), 1d-14 )
+    End Function face_nd
+
+    Real(Int64) Function face_area(d, j, k)
+      Integer(Int32), Intent(In) :: d, j, k
+      If ( d == 1 ) Then
+         face_area = (y(j)-y(j-1))*(z(k)-z(k-1))
+      Else If ( d == 2 ) Then
+         face_area = dx*(z(k)-z(k-1))
+      Else
+         face_area = dx*(y(j)-y(j-1))
+      End If
+    End Function face_area
+
+  End Subroutine ibm_wall_cells_init
+
+
+  !> U, V, W stencils at xs (anchors img(:,c), weights w(:,c), c = 1..3); ok when all are inside the extended
+  !  arrays and every corner is an open staggered face (both adjacent cells fluid)
+  Subroutine sample_stencils(xs, img, w, ok)
+
+    Real(Int64),    Intent(In)  :: xs(3)
+    Integer(Int32), Intent(Out) :: img(3,3)
+    Real(Int64),    Intent(Out) :: w(8,3)
+    Logical,        Intent(Out) :: ok
+    Integer(Int32) :: a, b, c
+
+    ok = .False.
+    Call find_stencil_u(xs(1), xs(2), xs(3), img(1,1), img(2,1), img(3,1))
+    If ( stencil_out .Or. img(1,1) < ext_fx_lo .Or. img(1,1) > ext_fx_hi .Or. img(2,1) < 1 .Or. img(2,1) > nyg-1 &
+         .Or. img(3,1) < ext_cz_lo .Or. img(3,1) > ext_cz_hi ) Return
+    Call find_stencil_v(xs(1), xs(2), xs(3), img(1,2), img(2,2), img(3,2))
+    If ( stencil_out .Or. img(1,2) < ext_cx_lo .Or. img(1,2) > ext_cx_hi .Or. img(2,2) < 2 .Or. img(2,2) > ny-1 &
+         .Or. img(3,2) < ext_cz_lo .Or. img(3,2) > ext_cz_hi ) Return
+    Call find_stencil_w(xs(1), xs(2), xs(3), img(1,3), img(2,3), img(3,3))
+    If ( stencil_out .Or. img(1,3) < ext_cx_lo .Or. img(1,3) > ext_cx_hi .Or. img(2,3) < 1 .Or. img(2,3) > nyg-1 &
+         .Or. img(3,3) < ext_fz_lo .Or. img(3,3) > ext_fz_hi ) Return
+    Do c = 0, 1
+       Do b = 0, 1
+          Do a = 0, 1
+             If ( Min( phie(img(1,1)+a,img(2,1)+b,img(3,1)+c), phie(img(1,1)+a+1,img(2,1)+b,img(3,1)+c) ) < 0d0 ) Return
+             If ( Min( phie(img(1,2)+a,img(2,2)+b,img(3,2)+c), phie(img(1,2)+a,img(2,2)+b+1,img(3,2)+c) ) < 0d0 ) Return
+             If ( Min( phie(img(1,3)+a,img(2,3)+b,img(3,3)+c), phie(img(1,3)+a,img(2,3)+b,img(3,3)+c+1) ) < 0d0 ) Return
+          End Do
+       End Do
+    End Do
+    Call trilinear_weights_u(xs(1), xs(2), xs(3), img(1,1), img(2,1), img(3,1), w(:,1))
+    Call trilinear_weights_v(xs(1), xs(2), xs(3), img(1,2), img(2,2), img(3,2), w(:,2))
+    Call trilinear_weights_w(xs(1), xs(2), xs(3), img(1,3), img(2,3), img(3,3), w(:,3))
+    ok = .True.
+
+  End Subroutine sample_stencils
+
+
+  !> Sample the velocity of every near-wall cell and evaluate the log law with its tangential part
+  Subroutine ibm_wall_sample(U, V, W)
+
+    Real(Int64), Intent(In) :: U(nx,nyg,nzg), V(nxg,ny,nzg), W(nxg,nyg,nz)
+    Integer(Int32) :: n, i, j, k, ee
+    Real(Int64) :: u1, u2, u3, t1, t2, t3, un, um, utau
+
+    Call ibm_fill_ext_uvw(U, V, W)
+    ee = ibm_E
+    !$acc parallel loop gang vector private(u1,u2,u3,t1,t2,t3,un,um,utau,i,j,k) &
+    !$acc present(U,V,W,Uext,Vext,Wext,wc_idx,wc_img,wc_wgt,wc_ok,wc_nrm,wc_d,wc_oid,wc_us,wc_tau,ibm_z0)
+    Do n = 1, n_wc
+       If ( wc_ok(n) == 1 ) Then
+          u1 = trilinear_interp(Uext, wc_wgt(:,1,n), wc_img(:,1,n), ee)
+          u2 = trilinear_interp(Vext, wc_wgt(:,2,n), wc_img(:,2,n), ee)
+          u3 = trilinear_interp(Wext, wc_wgt(:,3,n), wc_img(:,3,n), ee)
+       Else
+          i = wc_idx(1,n);  j = wc_idx(2,n);  k = wc_idx(3,n)
+          u1 = 0.5d0*( U(i-1,j,k) + U(i,j,k) )
+          u2 = 0.5d0*( V(i,j-1,k) + V(i,j,k) )
+          u3 = 0.5d0*( W(i,j,k-1) + W(i,j,k) )
+       End If
+       un = u1*wc_nrm(1,n) + u2*wc_nrm(2,n) + u3*wc_nrm(3,n)
+       t1 = u1 - un*wc_nrm(1,n);  t2 = u2 - un*wc_nrm(2,n);  t3 = u3 - un*wc_nrm(3,n)
+       um = Sqrt( t1*t1 + t2*t2 + t3*t3 )
+       wc_us(1,n) = u1;  wc_us(2,n) = u2;  wc_us(3,n) = u3
+       utau = 0d0
+       If ( um > 0d0 ) Then
+          If ( ibm_z0(wc_oid(n)) > 0d0 ) Then
+             Call solve_u_tau_rough(um, wc_d(n), ibm_z0(wc_oid(n)), utau)
+          Else
+             Call solve_u_tau_reichardt(um, wc_d(n), nu, utau)
+          End If
+          utau = utau*utau/um
+       End If
+       wc_tau(1,n) = utau*t1;  wc_tau(2,n) = utau*t2;  wc_tau(3,n) = utau*t3
+    End Do
+
+  End Subroutine ibm_wall_sample
+
+  !> Open <ibm_tau_fileout>.bin (appended on restart), write <ibm_tau_fileout>_meta.txt and _geom.bin. No-op
+  !  unless the staircase wall model is active and ibm_tau_nsampling > 0 or ibm_tau_interval > 0
   Subroutine ibm_tau_init
 
     Character(512) :: fname
-    Integer(Int32) :: munit, slash
+    Integer(Int32) :: munit, slash, i, j, k, d, sgn, n, de(3)
+    Real(Int64)    :: a, nn
+    Real(Int64), Allocatable :: geo(:,:,:)
+    Real(Int32), Allocatable :: gout(:,:,:)
     Logical        :: exists
 
     If ( .Not. ibm_tau_active() ) Return
+    Call ibm_wall_cells_init
     tau_tnext = t + ibm_tau_interval
     Allocate( tau_col(NTAU, nxg, nzg) )
     tau_col = 0d0
     !$acc enter data copyin(tau_col)
+
+    Allocate( geo(NGEO, nxg, nzg) )
+    geo = 0d0;  geo(3,:,:) = -1d30
+    Do k = 2, nzg-1
+       Do i = 2, nxg-1
+          Do j = 2, nyg-1
+             If ( phi(i,j,k) < 0d0 ) Cycle
+             Do d = 1, 3
+                Do sgn = -1, 1, 2
+                   de = 0;  de(d) = sgn
+                   If ( phi(i+de(1),j+de(2),k+de(3)) >= 0d0 ) Cycle
+                   If ( d == 1 ) Then
+                      geo(2,i,k) = geo(2,i,k) + (y(j)-y(j-1))*(z(k)-z(k-1))
+                   Else If ( d == 2 ) Then
+                      geo(1,i,k) = geo(1,i,k) + dx*(z(k)-z(k-1))
+                      If ( sgn < 0 ) geo(3,i,k) = Max(geo(3,i,k), y(j-1))
+                   Else
+                      geo(2,i,k) = geo(2,i,k) + dx*(y(j)-y(j-1))
+                   End If
+                End Do
+             End Do
+          End Do
+          Do n = wc_cs(i,k), wc_ce(i,k)
+             a = wc_area(n)
+             geo(4:6,i,k) = geo(4:6,i,k) + a*wc_nrm(:,n)
+             geo(7,i,k) = geo(7,i,k) + a
+             geo(8,i,k) = geo(8,i,k) + a*wc_d(n)
+             geo(9,i,k) = geo(9,i,k) + a*Real(wc_ok(n),Int64)
+          End Do
+          nn = Sqrt( Sum(geo(4:6,i,k)**2) )
+          If ( nn > 0d0 ) geo(4:6,i,k) = geo(4:6,i,k)/nn
+          If ( geo(7,i,k) > 0d0 ) geo(8:9,i,k) = geo(8:9,i,k)/geo(7,i,k)
+       End Do
+    End Do
+    Call gather_columns(geo, NGEO, gout)
+    Deallocate( geo )
 
     If ( myid /= 0 ) Return
     fname = Trim(ibm_tau_fileout)//'.bin'
@@ -304,16 +551,25 @@ Contains
        Open(newunit=tau_funit, file=Trim(fname), access='stream', form='unformatted', status='replace', &
             convert='big_endian')
     End If
+    Open(newunit=munit, file=Trim(ibm_tau_fileout)//'_geom.bin', access='stream', form='unformatted', &
+         status='replace', convert='big_endian')
+    Write(munit) gout
+    Close(munit)
 
     Open(newunit=munit, file=Trim(ibm_tau_fileout)//'_meta.txt', form='formatted', status='replace')
-    Write(munit,'(A)')        '# column-integrated staircase IBM wall-model stress (kinematic)'
+    Write(munit,'(A)')        '# column-integrated staircase IBM wall forces on the body (kinematic)'
     Write(munit,'(A)')        '# record: Real64 t (big-endian), then Real32 (nfield, nx, nz) Fortran order'
+    Write(munit,'(A)')        '# _geom.bin: Real32 (ngeo, nx, nz), written once'
+    Write(munit,'(A)')        'version = 2'
     Write(munit,'(A,I0)')     'nfield = ', NTAU
+    Write(munit,'(A,I0)')     'ngeo   = ', NGEO
     Write(munit,'(A,I0)')     'nx     = ', nxm_global
     Write(munit,'(A,I0)')     'nz     = ', nzm_global
-    Write(munit,'(A)')        'fields = Ax_tau_x Ax_tau_y Ax_tau_z A_tread A_riser y_tread'
-    Write(munit,'(A)')        'units  = m4/s2 m4/s2 m4/s2 m2 m2 m'
+    Write(munit,'(A)')        'fields = Fw_x Fw_y Fw_z Fp_x Fp_y Fp_z us_x us_y us_z'
+    Write(munit,'(A)')        'units  = m4/s2 m4/s2 m4/s2 m4/s2 m4/s2 m4/s2 m/s m/s m/s'
+    Write(munit,'(A)')        'geom   = A_tread A_riser y_tread n_x n_y n_z A_true d_s ok_frac'
     Write(munit,'(A,ES16.8)') 'dx     = ', dx
+    Write(munit,'(A,ES16.8)') 'dm     = ', ibm_wm_dm
     Write(munit,'(A,I0)')     'nsampling = ', ibm_tau_nsampling
     Write(munit,'(A,ES16.8)') 'interval  = ', ibm_tau_interval
     Close(munit)
@@ -329,14 +585,47 @@ Contains
   End Function ibm_tau_active
 
 
+  !> Per-column fields (nf, nxg, nzg) of all ranks into gout (nf, nxm_global, nzm_global) on rank 0, the
+  !  periodic duplicate cells left out
+  Subroutine gather_columns(buf, nf, gout)
+
+    Integer(Int32), Intent(In) :: nf
+    Real(Int64),    Intent(In) :: buf(nf, nxg, nzg)
+    Real(Int32), Allocatable, Intent(Out) :: gout(:,:,:)
+    Real(Int64), Allocatable :: lbuf(:,:,:), gbuf(:,:,:)
+    Integer(Int32) :: i, k, ig, kg, ihi, khi
+    Logical :: skip_x, skip_z
+
+    Call dup_cell_flags(skip_x, skip_z)
+    ihi = nxg-1;  khi = nzg-1
+    If ( skip_x ) ihi = nxg-2
+    If ( skip_z ) khi = nzg-2
+    Allocate( lbuf(nf, nxm_global, nzm_global), gbuf(nf, nxm_global, nzm_global), gout(nf, nxm_global, nzm_global) )
+    lbuf = 0d0
+    Do k = 2, khi
+       kg = kg1_global(myid) + k - 2
+       If ( kg < 1 .Or. kg > nzm_global ) Cycle
+       Do i = 2, ihi
+          ig = ig1_global(myid) + i - 2
+          If ( ig < 1 .Or. ig > nxm_global ) Cycle
+          lbuf(:,ig,kg) = buf(:,i,k)
+       End Do
+    End Do
+    ! each column is owned by exactly one rank, so a SUM of the owner's values and zeros is exact
+    Call MPI_Reduce(lbuf, gbuf, nf*nxm_global*nzm_global, MPI_REAL8, MPI_SUM, 0, MPI_COMM_WORLD, ierr)
+    gout = Real(gbuf, Int32)
+    Deallocate( lbuf, gbuf )
+
+  End Subroutine gather_columns
+
+
   !> Called once per step after the time advance: write one record when due
   Subroutine ibm_tau_output
 
     Real(Int32), Allocatable :: gout(:,:,:)
-    Real(Int64), Allocatable :: lbuf(:,:,:), gbuf(:,:,:)
-    Integer(Int32) :: i, j, k, d, sgn, e, e2, ii, jj, kk, ihi, khi, ig, kg, de(3)
-    Real(Int64) :: uc(3), area, hn, f1, f2, f3, at, ar, ytop
-    Logical :: skip_x, skip_z, due
+    Integer(Int32) :: i, j, k, d, sgn, e, e2, ii, jj, kk, n, de(3)
+    Real(Int64) :: uc(3), area, hn, f1, f2, f3, p1, p2, p3, s1, s2, s3, sa, pf
+    Logical :: due
 
     If ( .Not. ibm_tau_active() ) Return
     due = .False.
@@ -351,17 +640,14 @@ Contains
     End If
     If ( .Not. due ) Return
 
-    Call dup_cell_flags(skip_x, skip_z)
-    ihi = nxg-1;  khi = nzg-1
-    If ( skip_x ) ihi = nxg-2
-    If ( skip_z ) khi = nzg-2
+    Call ibm_wall_sample(U, V, W)
 
     ! one gang per column, the y-sweep sequential: no atomics; same stencil as ibm_stair_forces
-    !$acc parallel loop collapse(2) gang vector private(uc,de,f1,f2,f3,at,ar,ytop,area,hn) &
-    !$acc present(U,V,W,phi,ibm_obj_id,y,z,tau_col)
-    Do k = 2, khi
-       Do i = 2, ihi
-          f1 = 0d0;  f2 = 0d0;  f3 = 0d0;  at = 0d0;  ar = 0d0;  ytop = -1d30
+    !$acc parallel loop collapse(2) gang vector private(uc,de,f1,f2,f3,p1,p2,p3,s1,s2,s3,sa,pf,area,hn) &
+    !$acc present(U,V,W,P,phi,ibm_obj_id,y,z,tau_col,wc_cs,wc_ce,wc_area,wc_us)
+    Do k = 2, nzg-1
+       Do i = 2, nxg-1
+          f1 = 0d0;  f2 = 0d0;  f3 = 0d0;  p1 = 0d0;  p2 = 0d0;  p3 = 0d0
           Do j = 2, nyg-1
              If ( phi(i,j,k) < 0d0 ) Cycle
              uc(1) = 0.5d0*( U(i-1,j,k) + U(i,j,k) )
@@ -373,13 +659,16 @@ Contains
                    ii = i + de(1);  jj = j + de(2);  kk = k + de(3)
                    If ( phi(ii,jj,kk) >= 0d0 ) Cycle
                    If ( d == 1 ) Then
-                      area = (y(j)-y(j-1))*(z(k)-z(k-1));  hn = dx;  ar = ar + area
+                      area = (y(j)-y(j-1))*(z(k)-z(k-1));  hn = dx
                    Else If ( d == 2 ) Then
-                      area = dx*(z(k)-z(k-1));  hn = y(j)-y(j-1);  at = at + area
-                      If ( sgn < 0 ) ytop = Max(ytop, y(j-1))
+                      area = dx*(z(k)-z(k-1));  hn = y(j)-y(j-1)
                    Else
-                      area = dx*(y(j)-y(j-1));  hn = z(k)-z(k-1);  ar = ar + area
+                      area = dx*(y(j)-y(j-1));  hn = z(k)-z(k-1)
                    End If
+                   pf = Real(sgn,Int64)*stair_face_p(P, phi, i, j, k, de)*area
+                   If ( d == 1 ) p1 = p1 + pf
+                   If ( d == 2 ) p2 = p2 + pf
+                   If ( d == 3 ) p3 = p3 + pf
                    Do e = 1, 3
                       If ( e == d ) Cycle
                       e2 = 6 - d - e
@@ -393,36 +682,31 @@ Contains
                 End Do
              End Do
           End Do
+          s1 = 0d0;  s2 = 0d0;  s3 = 0d0;  sa = 0d0
+          Do n = wc_cs(i,k), wc_ce(i,k)
+             s1 = s1 + wc_area(n)*wc_us(1,n)
+             s2 = s2 + wc_area(n)*wc_us(2,n)
+             s3 = s3 + wc_area(n)*wc_us(3,n)
+             sa = sa + wc_area(n)
+          End Do
+          If ( sa > 0d0 ) Then
+             s1 = s1/sa;  s2 = s2/sa;  s3 = s3/sa
+          End If
           tau_col(1,i,k) = f1;  tau_col(2,i,k) = f2;  tau_col(3,i,k) = f3
-          tau_col(4,i,k) = at;  tau_col(5,i,k) = ar;  tau_col(6,i,k) = ytop
+          tau_col(4,i,k) = p1;  tau_col(5,i,k) = p2;  tau_col(6,i,k) = p3
+          tau_col(7,i,k) = s1;  tau_col(8,i,k) = s2;  tau_col(9,i,k) = s3
        End Do
     End Do
     !$acc update host(tau_col)
 
-    Allocate( lbuf(NTAU, nxm_global, nzm_global), gbuf(NTAU, nxm_global, nzm_global) )
-    lbuf = 0d0
-    Do k = 2, khi
-       kg = kg1_global(myid) + k - 2
-       If ( kg < 1 .Or. kg > nzm_global ) Cycle
-       Do i = 2, ihi
-          ig = ig1_global(myid) + i - 2
-          If ( ig < 1 .Or. ig > nxm_global ) Cycle
-          lbuf(:,ig,kg) = tau_col(:,i,k)
-       End Do
-    End Do
-    ! each column is owned by exactly one rank, so a SUM of the owner's values and zeros is exact
-    Call MPI_Reduce(lbuf, gbuf, NTAU*nxm_global*nzm_global, MPI_REAL8, MPI_SUM, 0, MPI_COMM_WORLD, ierr)
-
+    Call gather_columns(tau_col, NTAU, gout)
     If ( myid == 0 ) Then
-       Allocate( gout(NTAU, nxm_global, nzm_global) )
-       gout = Real(gbuf, Int32)
        Write(tau_funit) t
        Write(tau_funit) gout
        Flush(tau_funit)
        tau_nwrit = tau_nwrit + 1
-       Deallocate( gout )
     End If
-    Deallocate( lbuf, gbuf )
+    Deallocate( gout )
 
   End Subroutine ibm_tau_output
 

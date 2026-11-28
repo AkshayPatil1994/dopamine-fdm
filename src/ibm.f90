@@ -32,6 +32,8 @@ Module ibm
   Logical,        Save :: ibm_lo_x = .False., ibm_hi_x = .False., ibm_lo_z = .False., ibm_hi_z = .False.
   Integer(Int32), Save :: ext_cx_lo, ext_cx_hi, ext_fx_lo, ext_fx_hi, ext_cz_lo, ext_cz_hi, ext_fz_lo, ext_fz_hi
   Logical,        Save :: stencil_out = .False.
+  ! Near-wall cells sample the velocity at ibm_wm_dm along the surface normal (staircase wall model / stress dump)
+  Logical,        Save :: ibm_wm_sample = .False.
   Real   (Int64), Allocatable, Dimension(:)     :: xge, xe, zge, ze
   Real   (Int64), Allocatable, Dimension(:,:,:) :: phie, Umaske
   Real   (Int64), Allocatable, Dimension(:,:,:) :: Uext, Vext, Wext, Cext
@@ -1316,14 +1318,22 @@ Contains
 
     Logical        :: is_first, is_last, per
     Integer(Int32) :: up, down, partner, Eloc, Emax, wmin, wmin_g, cnt
-    Real   (Int64) :: dmin_h
+    Real   (Int64) :: dmin_h, dmax_h
 
     ! depth: image distance ~ max(2 dGB, n_image_layers*dymin) plus the trilinear corner and one cell of
     ! margin
     dmin_h = Min( x_global(2)-x_global(1), z_global(2)-z_global(1) )
     Eloc   = 2 + Ceiling( Real(n_image_layers,8)*dymin / dmin_h )
+    ibm_wm_sample = ( ibm_method == 1 .And. ibm_wall_model_flag == 1 .And. vof_flow < 1 .And. &
+                      ( ibm_tau_nsampling > 0 .Or. ibm_tau_interval > 0d0 ) )
+    If ( ibm_wm_sample ) Then
+       dmax_h = Max( x_global(2)-x_global(1), z_global(2)-z_global(1) )
+       If ( ibm_wm_dm <= 0d0 ) ibm_wm_dm = 1.5d0*dmax_h
+       ! sample point: foot point (<= one cell from the centre) + ibm_wm_dm + at most one cell of outward shift
+       Eloc = Max( Eloc, 2 + Ceiling( (ibm_wm_dm + 2d0*dmax_h)/dmin_h ) )
+    End If
     If ( Eloc > 8 .And. myid == 0 ) Write(*,'(A,I0,A)') ' WARNING: IBM image-point halo depth ', Eloc, &
-         ' exceeds the cap of 8 cells; farther image points will be dropped (reduce n_image_layers)'
+         ' exceeds the cap of 8 cells; farther image points will be dropped (reduce n_image_layers or ibm_wm_dm)'
     Eloc   = Min( Max(Eloc,2), 8 )
     Call MPI_Allreduce(Eloc, Emax, 1, MPI_INTEGER, MPI_MAX, MPI_COMM_WORLD, ierr)
     ibm_E = Emax

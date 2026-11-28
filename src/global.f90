@@ -473,6 +473,9 @@ Module global
   Integer(Int32) :: ibm_tau_nsampling = 0
   Real   (Int64) :: ibm_tau_interval  = 0d0
   Character(256) :: ibm_tau_fileout   = 'ibm_tau/tau'
+  ! Distance (m) from the true surface (SDF) along its normal at which the near-wall cells sample the resolved
+  ! velocity for the surface-aligned log law; <= 0 = 1.5*Max(dx,dz)
+  Real   (Int64) :: ibm_wm_dm = 0d0
 
   ! cfl_adaptive 0=fixed,1=adaptive: dt follows cfl_target/cfl_safety within [dt_min,dt_max]; cfl_current is
   ! the global max

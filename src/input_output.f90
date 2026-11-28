@@ -52,7 +52,7 @@ Contains
 
     Namelist /IBM/ ibm_input_mode, ibm_method, ibm_pressure, ibm_wall_model_flag, &
                    ibm_sdf_file, ibm_objid_file, ks, nks, nsampling, ibm_surface_nsampling, &
-                   ibm_tau_nsampling, ibm_tau_interval, ibm_tau_fileout, &
+                   ibm_tau_nsampling, ibm_tau_interval, ibm_tau_fileout, ibm_wm_dm, &
                    ibm_T_bc_type, ibm_T_wall, ibm_z0, smooth_ibm
 
     Namelist /INITIAL_CONDITIONS/ Utarget, nstep_init, restart, t_start, &
@@ -512,6 +512,7 @@ Contains
           Write(*,'(A,I8)')     '   ibm_tau_nsampling           = ', ibm_tau_nsampling
           Write(*,'(A,E12.4)')  '   ibm_tau_interval            = ', ibm_tau_interval
           Write(*,'(A,A)')      '   ibm_tau_fileout             = ', Trim(ibm_tau_fileout)
+          Write(*,'(A,E12.4)')  '   ibm_wm_dm (<=0: 1.5 max(dx,dz)) = ', ibm_wm_dm
        End If
        Write(*,'(A,I2)')     '   cfl_adaptive                = ', cfl_adaptive
        If ( cfl_adaptive == 1 ) Then
@@ -685,6 +686,7 @@ Contains
     Call Mpi_bcast ( ibm_tau_nsampling,    1, MPI_integer,   0, MPI_COMM_WORLD, ierr )
     Call Mpi_bcast ( ibm_tau_interval,     1, MPI_real8,     0, MPI_COMM_WORLD, ierr )
     Call Mpi_bcast ( ibm_tau_fileout,    256, MPI_character, 0, MPI_COMM_WORLD, ierr )
+    Call Mpi_bcast ( ibm_wm_dm,            1, MPI_real8,     0, MPI_COMM_WORLD, ierr )
     Call Mpi_bcast ( cfl_adaptive,         1, MPI_integer,   0, MPI_COMM_WORLD, ierr )
     Call Mpi_bcast ( cfl_target,           1, MPI_real8,     0, MPI_COMM_WORLD, ierr )
     Call Mpi_bcast ( cfl_safety,           1, MPI_real8,     0, MPI_COMM_WORLD, ierr )
