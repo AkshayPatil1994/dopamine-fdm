@@ -113,6 +113,21 @@ Contains
   End Function face_id
 
 
+  !> Pressure on the closed face of fluid cell (i,j,k) towards de: linear extrapolation from the cell and the
+  !  fluid cell behind it, the cell value when that one is solid
+  Pure Function stair_face_p(pp, ph, i, j, k, de) Result(pf)
+    !$acc routine seq
+
+    Real(Int64),    Intent(In) :: pp(nxg,nyg,nzg), ph(nxg,nyg,nzg)
+    Integer(Int32), Intent(In) :: i, j, k, de(3)
+    Real(Int64) :: pf
+
+    pf = pp(i,j,k)
+    If ( ph(i-de(1),j-de(2),k-de(3)) >= 0d0 ) pf = pf + 0.5d0*( pf - pp(i-de(1),j-de(2),k-de(3)) )
+
+  End Function stair_face_p
+
+
   !> Set the flux overrides from the current velocity. mu, mv, mw: 1 (open) / 0 (closed) face masks; nu_cell:
   !  kinematic viscosity at cell centres, <= 0 where the wall model is off. Domain-wall rows stay with the
   !  flat-wall model.
@@ -206,7 +221,7 @@ Contains
     Real(Int64), Intent(Out) :: Fx_ibm, Fy_ibm, Fz_ibm, Fx_pres, Fy_pres, Fz_pres, Fx_visc, Fy_visc, Fz_visc
 
     Integer(Int32) :: i, j, k, d, e, e2, sgn, ii, jj, kk, ihi, khi, de(3)
-    Real(Int64) :: lpres(3), lvisc(3), gp(3), gv(3), uc(3), area, hn, pface, p2
+    Real(Int64) :: lpres(3), lvisc(3), gp(3), gv(3), uc(3), area, hn
     Logical :: skip_x, skip_z
 
     Call dup_cell_flags(skip_x, skip_z)
@@ -234,12 +249,7 @@ Contains
                    Else
                       area = dx*(y(j)-y(j-1));  hn = z(k)-z(k-1)
                    End If
-                   pface = P(i,j,k)
-                   ii = i - de(1);  jj = j - de(2);  kk = k - de(3)
-                   If ( phi(ii,jj,kk) >= 0d0 ) Then
-                      p2 = P(ii,jj,kk);  pface = pface + 0.5d0*( pface - p2 )
-                   End If
-                   lpres(d) = lpres(d) + Real(sgn,Int64)*pface*area
+                   lpres(d) = lpres(d) + Real(sgn,Int64)*stair_face_p(P, phi, i, j, k, de)*area
                    Do e = 1, 3
                       If ( e == d ) Cycle
                       e2 = 6 - d - e
