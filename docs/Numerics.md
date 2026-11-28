@@ -460,6 +460,32 @@ to each closed face, and the viscous column is the wall stress the flow receives
 impulse of the load equals the momentum lost by the fluid (checked to 1% on the plate). The IBM-impulse columns are NaN for these methods.
 The load and the flow close the same faces (either neighbouring cell has $\phi < 0$).
 
+### 7.1c Surface-aligned staircase wall model (`ibm_wm_mode = 1`)
+
+On a sloped staircase the edge-wise stress of §7.1b sees the first-cell velocity in the step corners, where the flow is sheltered, and evaluates
+the log law along the grid axes at half a cell. On the 45° stoss of a foredune ($\Delta = 1$ m) it applied 0.1 to 0.5 times the upstream stress
+where the log law at 2 m above the surface and RANS give 2.3 to 2.7 times; the riser pressure took the drag instead, as for a sawtooth roughness
+of the cell size. `ibm_wm_mode = 1` treats the true
+surface (the SDF $\phi$) as the wall and the staircase only as the boundary of mass and pressure:
+
+- **Wall cells**: every fluid cell with a solid face-neighbour. Its normal is $\mathbf{n} = \nabla\phi/|\nabla\phi|$, its foot point
+  $\mathbf{x}_B = \mathbf{x}_c - \phi\,\mathbf{n}$, and its share of the true surface $A = \sum_f A_f |n_{d(f)}|$ over its closed faces, with
+  $\mathbf{n}$ evaluated at each face (one-sided difference across it). Over a period of a planar staircase this sum is the exact area; the
+  stair faces themselves overstate it by $1/\max|n_d|$ (34 % at 26.6°, 41 % at 45°). In a concave corner each face keeps its own wall's normal.
+- **Sample**: $\mathbf{u}$ is interpolated trilinearly (per staggered component) at $\mathbf{x}_B + d\,\mathbf{n}$, $d$ = `ibm_wm_dm`;
+  a stencil that touches a closed face is moved outward in quarter-cell steps (up to one cell, else the cell-centre velocity at $d=\phi$ is used,
+  reported at start-up). The tangential part $\mathbf{u}_t = \mathbf{u} - (\mathbf{u}\cdot\mathbf{n})\mathbf{n}$ gives $u_\tau$ from the
+  log law of §7.2 (`ibm_z0`) and the stress $\boldsymbol\tau_w = u_\tau^2\,\mathbf{u}_t/|\mathbf{u}_t|$.
+- **Force**: the closed-edge fluxes are set to zero and $-\boldsymbol\tau_w A$ is added as a momentum source, each component split equally
+  between the cell's open faces of that component (faces on a non-periodic domain boundary excluded). The total force is exactly
+  $\boldsymbol\tau_w A_{true}$ along the local tangent; on a flat wall it is the edge flux of `ibm_wm_mode = 0`.
+- **Log-layer mismatch**: $d$ of 1.5 to 3 cells (Kawai & Larsson 2012), optionally with the temporal filter `ibm_wm_Tf_fac`.
+
+The riser pressure is unchanged: the staircase still carries form drag along the surface. The dump (`ibm_tau_*`) measures it per column
+(the tangential part of the pressure force over $A_{true}$), so the split between wall shear and stair drag can be checked.
+Checks: `ibm_tilted_plates` (exact $A_{true}$ and normals on periodic plates at 26.6° and 45°, dump = `ibm_forces.csv`, 1 = 4 ranks) and the
+parity and restart tests of `ibm_stair_wm1_small`. With `ibm_wm_mode = 0` the solution is unchanged bit for bit.
+
 ### 7.2 Log-law Newton iteration
 
 The friction velocity $u_\tau$ is obtained by a Newton iteration on the log-law /

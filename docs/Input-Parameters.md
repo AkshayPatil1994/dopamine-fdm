@@ -136,9 +136,12 @@ Ghost-cell or staircase immersed boundaries from a precomputed signed-distance f
 | `ks, nks` | required for `grid_type` 5–7 | Roughness sublayer height [m] and number of uniform cells in it. |
 | `nsampling` | `0` | IBM force output interval (`0` off). |
 | `ibm_surface_nsampling` | `0` | Interval of surface-field dumps (pressure, pressure/viscous force) to `ibm_surface/surface.<step>.bin` (`0` off). |
-| `ibm_tau_nsampling` | `0` | Staircase IBM only (`ibm_method=1`, `ibm_wall_model_flag=1`): every N steps write the applied wall-model stress per (x,z) column (sum of area·τ over the column's closed faces, tread/riser areas, top tread height) to `<ibm_tau_fileout>.bin` (float32, big-endian; reader `dopamine_post.ibm_tau`). Column sums equal the viscous part of `ibm_forces.csv`. `0` off. |
+| `ibm_tau_nsampling` | `0` | Staircase IBM only (`ibm_method=1`, `ibm_wall_model_flag=1`): every N steps write, per (x,z) column, the applied wall-model shear force, the staircase pressure force (both on the body, kinematic) and the velocity sampled `ibm_wm_dm` along the surface normal to `<ibm_tau_fileout>.bin`, plus once `<ibm_tau_fileout>_geom.bin` (tread/riser areas, normal, true surface area, sampling distance). Column sums equal the viscous and pressure columns of `ibm_forces.csv`. Big-endian, float32 fields; reader `dopamine_post.ibm_tau`. `0` off. |
 | `ibm_tau_interval` | `0.0` | As `ibm_tau_nsampling` but every `ibm_tau_interval` time units (`0` off). |
 | `ibm_tau_fileout` | `'ibm_tau/tau'` | Output base name of the column stress dump. |
+| `ibm_wm_mode` | `0` | Staircase wall model (`ibm_method=1`, `ibm_wall_model_flag=1`, single phase): `0` log law per closed edge from the first-cell velocity along the grid axes; `1` log law from the velocity sampled `ibm_wm_dm` from the true surface along the SDF normal, applied as the force $\tau_w A_{true}$ along the local tangent in each near-wall cell (no shear on the stair faces). Use `1` on sloped terrain (Numerics §7.1c). |
+| `ibm_wm_dm` | `0.0` | Sampling distance [m] of `ibm_wm_mode=1` and of the stress dump; `≤0` = 1.5·max(dx, dz). A sample point whose stencil touches a closed face is moved outward in quarter-cell steps, so the effective minimum is about one cell normal to the wall. |
+| `ibm_wm_Tf_fac` | `0.0` | `ibm_wm_mode=1`: `>0` filters the sampled velocity in time, $T_f$ = `ibm_wm_Tf_fac`·d/(κ u_τ) (Yang, Park & Moin 2017), once per step; the state is saved next to each snapshot as `.ibmf` and read on restart. `0` off. |
 | `smooth_ibm` | `0` | Jacobi smoothing passes on `phi` before the ghost lists are built; rounds sharp SDF corners to avoid Gibbs ringing. |
 
 ## INITIAL_CONDITIONS

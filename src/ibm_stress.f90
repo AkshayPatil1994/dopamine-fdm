@@ -5,7 +5,8 @@ Module ibm_stress
   Use global
   Use mpi
   Use ieee_arithmetic, Only : ieee_value, ieee_quiet_nan
-  Use wallmodel, Only : solve_u_tau_reichardt, solve_u_tau_rough
+  Use wallmodel, Only : solve_u_tau_reichardt, solve_u_tau_rough, kappa_wm
+  Use input_output, Only : write_distributed_field_block, read_distributed_field_block
   Use ibm, Only : dup_cell_flags, ibm_wm_sample, ibm_E, phie, xe, xge, ze, zge, Uext, Vext, Wext, stencil_out, &
                   ext_fx_lo, ext_fx_hi, ext_cx_lo, ext_cx_hi, ext_fz_lo, ext_fz_hi, ext_cz_lo, ext_cz_hi, &
                   compute_normal_at_cc, find_stencil_u, find_stencil_v, find_stencil_w, trilinear_weights_u, &
@@ -46,7 +47,8 @@ Module ibm_stress
   ! a usable face), wc_no = number of its faces per component that are open and solved (not a domain-boundary
   ! face of a non-periodic axis), gwm_* = its share per such face, fwm_* = the resulting momentum source of U, V, W
   ! (kinematic, per unit volume); the closed-edge overrides are 0, set once (ovr_static)
-  Real(Int64), Allocatable :: wc_fa(:,:), wc_no(:,:)
+  Real(Int64), Allocatable :: wc_fa(:,:), wc_no(:,:), wc_uf(:,:)
+  Logical :: wc_uf_seeded = .False.
   Real(Int64), Allocatable, Dimension(:,:,:) :: fwm_u, fwm_v, fwm_w, gwm_x, gwm_y, gwm_z
   Logical :: ovr_static = .False.
 
@@ -69,6 +71,7 @@ Contains
        Allocate( fwm_u(1,1,1), fwm_v(1,1,1), fwm_w(1,1,1), gwm_x(1,1,1), gwm_y(1,1,1), gwm_z(1,1,1) )
     End If
     fwm_u = 0d0;  fwm_v = 0d0;  fwm_w = 0d0;  gwm_x = 0d0;  gwm_y = 0d0;  gwm_z = 0d0
+    If ( full .And. ibm_wm_mode == 1 .And. ibm_wm_Tf_fac > 0d0 ) snapshot_sidecar_hook => ibm_write_filter_state
     !$acc enter data copyin(fwm_u,fwm_v,fwm_w,gwm_x,gwm_y,gwm_z)
     If ( full ) Then
        Allocate( ovr_u(nx,nyg,nzg,4), ovr_v(nxg,ny,nzg,4), ovr_w(nxg,nyg,nz,4), nu_const(nxg,nyg,nzg) )
@@ -353,8 +356,8 @@ Contains
     End Do
     Allocate( wc_idx(3,n_wc), wc_img(3,3,n_wc), wc_oid(n_wc), wc_ok(n_wc), wc_cs(nxg,nzg), wc_ce(nxg,nzg) )
     Allocate( wc_nrm(3,n_wc), wc_area(n_wc), wc_d(n_wc), wc_wgt(8,3,n_wc), wc_us(3,n_wc), wc_tau(3,n_wc) )
-    Allocate( wc_fa(3,n_wc), wc_no(3,n_wc) )
-    wc_img = 1;  wc_wgt = 0d0;  wc_us = 0d0;  wc_tau = 0d0;  wc_fa = 0d0
+    Allocate( wc_fa(3,n_wc), wc_no(3,n_wc), wc_uf(3,n_wc) )
+    wc_img = 1;  wc_wgt = 0d0;  wc_us = 0d0;  wc_tau = 0d0;  wc_fa = 0d0;  wc_uf = 0d0
     wc_cs = 1;  wc_ce = 0
 
     n = 0;  nfb = 0
@@ -418,7 +421,7 @@ Contains
     Call MPI_Reduce(nin, n, 1, MPI_INTEGER, MPI_SUM, 0, MPI_COMM_WORLD, ierr)
     If ( myid == 0 ) Write(*,'(A,I0,A,ES10.3,A,I0,A)') ' IBM wall cells: ', n, ', sampled at ', ibm_wm_dm, &
          ' m along the normal; ', gfb, ' without a fluid stencil (cell-centre fallback)'
-    !$acc enter data copyin(wc_idx,wc_img,wc_oid,wc_ok,wc_cs,wc_ce,wc_nrm,wc_area,wc_d,wc_wgt,wc_us,wc_tau,wc_fa,wc_no)
+    !$acc enter data copyin(wc_idx,wc_img,wc_oid,wc_ok,wc_cs,wc_ce,wc_nrm,wc_area,wc_d,wc_wgt,wc_us,wc_tau,wc_fa,wc_no,wc_uf)
 
   Contains
 
@@ -501,32 +504,44 @@ Contains
   End Subroutine sample_stencils
 
 
-  !> Sample the velocity of every near-wall cell and evaluate the log law with its tangential part
+  !> Sample the velocity of every near-wall cell (wc_us) and evaluate the log law with its tangential part
   Subroutine ibm_wall_sample(U, V, W)
 
     Real(Int64), Intent(In) :: U(nx,nyg,nzg), V(nxg,ny,nzg), W(nxg,nyg,nz)
     Integer(Int32) :: n, i, j, k, ee
-    Real(Int64) :: u1, u2, u3, t1, t2, t3, un, um, utau
 
     Call ibm_fill_ext_uvw(U, V, W)
     ee = ibm_E
-    !$acc parallel loop gang vector private(u1,u2,u3,t1,t2,t3,un,um,utau,i,j,k) &
-    !$acc present(U,V,W,Uext,Vext,Wext,wc_idx,wc_img,wc_wgt,wc_ok,wc_nrm,wc_d,wc_oid,wc_us,wc_tau,ibm_z0)
+    !$acc parallel loop gang vector private(i,j,k) present(Uext,Vext,Wext,wc_idx,wc_img,wc_wgt,wc_ok,wc_us)
     Do n = 1, n_wc
        If ( wc_ok(n) == 1 ) Then
-          u1 = trilinear_interp(Uext, wc_wgt(:,1,n), wc_img(:,1,n), ee)
-          u2 = trilinear_interp(Vext, wc_wgt(:,2,n), wc_img(:,2,n), ee)
-          u3 = trilinear_interp(Wext, wc_wgt(:,3,n), wc_img(:,3,n), ee)
+          wc_us(1,n) = trilinear_interp(Uext, wc_wgt(:,1,n), wc_img(:,1,n), ee)
+          wc_us(2,n) = trilinear_interp(Vext, wc_wgt(:,2,n), wc_img(:,2,n), ee)
+          wc_us(3,n) = trilinear_interp(Wext, wc_wgt(:,3,n), wc_img(:,3,n), ee)
        Else
           i = wc_idx(1,n);  j = wc_idx(2,n);  k = wc_idx(3,n)
-          u1 = 0.5d0*( Uext(i-1,j,k) + Uext(i,j,k) )
-          u2 = 0.5d0*( Vext(i,j-1,k) + Vext(i,j,k) )
-          u3 = 0.5d0*( Wext(i,j,k-1) + Wext(i,j,k) )
+          wc_us(1,n) = 0.5d0*( Uext(i-1,j,k) + Uext(i,j,k) )
+          wc_us(2,n) = 0.5d0*( Vext(i,j-1,k) + Vext(i,j,k) )
+          wc_us(3,n) = 0.5d0*( Wext(i,j,k-1) + Wext(i,j,k) )
        End If
-       un = u1*wc_nrm(1,n) + u2*wc_nrm(2,n) + u3*wc_nrm(3,n)
-       t1 = u1 - un*wc_nrm(1,n);  t2 = u2 - un*wc_nrm(2,n);  t3 = u3 - un*wc_nrm(3,n)
+    End Do
+    Call wall_loglaw(wc_us)
+
+  End Subroutine ibm_wall_sample
+
+
+  !> wc_tau from the log law at wc_d with the tangential part of the velocities us(3, n_wc)
+  Subroutine wall_loglaw(us)
+
+    Real(Int64), Intent(In) :: us(:,:)
+    Integer(Int32) :: n
+    Real(Int64) :: t1, t2, t3, un, um, utau
+
+    !$acc parallel loop gang vector private(t1,t2,t3,un,um,utau) present(us,wc_nrm,wc_d,wc_oid,wc_tau,ibm_z0)
+    Do n = 1, n_wc
+       un = us(1,n)*wc_nrm(1,n) + us(2,n)*wc_nrm(2,n) + us(3,n)*wc_nrm(3,n)
+       t1 = us(1,n) - un*wc_nrm(1,n);  t2 = us(2,n) - un*wc_nrm(2,n);  t3 = us(3,n) - un*wc_nrm(3,n)
        um = Sqrt( t1*t1 + t2*t2 + t3*t3 )
-       wc_us(1,n) = u1;  wc_us(2,n) = u2;  wc_us(3,n) = u3
        utau = 0d0
        If ( um > 0d0 ) Then
           If ( ibm_z0(wc_oid(n)) > 0d0 ) Then
@@ -539,7 +554,90 @@ Contains
        wc_tau(1,n) = utau*t1;  wc_tau(2,n) = utau*t2;  wc_tau(3,n) = utau*t3
     End Do
 
-  End Subroutine ibm_wall_sample
+  End Subroutine wall_loglaw
+
+
+  !> Temporal filter of the sampled velocity (ibm_wm_Tf_fac > 0, Yang, Park & Moin 2017), once per step:
+  !  u_f = (1-eps) u_f + eps u_s, eps = dt kappa u_tau/(ibm_wm_Tf_fac d) with the u_tau of the raw sample.
+  !  Seeded with the raw sample on the first call unless a restart read the saved state (.ibmf)
+  Subroutine ibm_wall_filter_step(U, V, W)
+
+    Real(Int64), Intent(In) :: U(nx,nyg,nzg), V(nxg,ny,nzg), W(nxg,nyg,nz)
+    Integer(Int32) :: n
+    Real(Int64) :: eps, ut
+
+    If ( ibm_wm_mode /= 1 .Or. ibm_wm_Tf_fac <= 0d0 ) Return
+    If ( .Not. Allocated(wc_idx) ) Call ibm_wall_cells_init
+    Call ibm_wall_sample(U, V, W)
+    !$acc parallel loop gang vector private(eps,ut) present(wc_us,wc_uf,wc_tau,wc_d)
+    Do n = 1, n_wc
+       eps = 1d0
+       If ( wc_uf_seeded ) Then
+          ut  = Sqrt( Sqrt( wc_tau(1,n)**2 + wc_tau(2,n)**2 + wc_tau(3,n)**2 ) )
+          eps = Min( 1d0, dt*kappa_wm*ut/(ibm_wm_Tf_fac*wc_d(n)) )
+       End If
+       wc_uf(1,n) = (1d0-eps)*wc_uf(1,n) + eps*wc_us(1,n)
+       wc_uf(2,n) = (1d0-eps)*wc_uf(2,n) + eps*wc_us(2,n)
+       wc_uf(3,n) = (1d0-eps)*wc_uf(3,n) + eps*wc_us(3,n)
+    End Do
+    wc_uf_seeded = .True.
+
+  End Subroutine ibm_wall_filter_step
+
+
+  !> Filter state (ibm_wm_mode = 1, ibm_wm_Tf_fac > 0) next to a snapshot, as <snapshot>.ibmf: the three
+  !  filtered velocity components as cell-centred fields, 0 off the wall cells (snapshot_sidecar_hook)
+  Subroutine ibm_write_filter_state(snapshot_name)
+
+    Character(*), Intent(In) :: snapshot_name
+    Real(Int64), Allocatable :: f(:,:,:)
+    Integer(Int32) :: c, n
+
+    If ( .Not. wc_uf_seeded ) Return
+    !$acc update host(wc_uf)
+    Allocate( f(nxg,nyg,nzg) )
+    If ( myid == 0 ) Open(3, file=snapshot_name//'.ibmf', access='stream', form='unformatted', action='write')
+    Do c = 1, 3
+       f = 0d0
+       Do n = 1, n_wc
+          f(wc_idx(1,n),wc_idx(2,n),wc_idx(3,n)) = wc_uf(c,n)
+       End Do
+       ! interior planes only: a rank's lower ghost plane holds no wall cells and must not overwrite its owner
+       Call write_distributed_field_block(3, f, nxg_global, nyg_global, nzg_global, .False., .False., .True.)
+    End Do
+    If ( myid == 0 ) Close(3)
+    Deallocate( f )
+
+  End Subroutine ibm_write_filter_state
+
+
+  !> Read the state written by ibm_write_filter_state next to the restart snapshot; without the file the filter
+  !  is seeded on the first step
+  Subroutine ibm_read_filter_state
+
+    Real(Int64), Allocatable :: f(:,:,:)
+    Integer(Int32) :: c, n
+    Logical :: have
+
+    have = .False.
+    If ( myid == 0 ) Inquire( file=Trim(Adjustl(filein))//'.ibmf', exist=have )
+    Call MPI_Bcast( have, 1, MPI_LOGICAL, 0, MPI_COMM_WORLD, ierr )
+    If ( .Not. have ) Return
+    If ( .Not. Allocated(wc_idx) ) Call ibm_wall_cells_init
+    Allocate( f(nxg,nyg,nzg) )
+    If ( myid == 0 ) Open(3, file=Trim(Adjustl(filein))//'.ibmf', access='stream', form='unformatted', action='read')
+    Do c = 1, 3
+       Call read_distributed_field_block(3, f, .False., .False.)
+       Do n = 1, n_wc
+          wc_uf(c,n) = f(wc_idx(1,n),wc_idx(2,n),wc_idx(3,n))
+       End Do
+    End Do
+    If ( myid == 0 ) Close(3)
+    Deallocate( f )
+    !$acc update device(wc_uf)
+    wc_uf_seeded = .True.
+
+  End Subroutine ibm_read_filter_state
 
   !> ibm_wm_mode = 1: sample, then give each wall cell's shear force tau*A (A its true surface share) to its open
   !  faces of each component in equal parts, as a momentum source of the face's control volume. The total
@@ -551,7 +649,11 @@ Contains
     Integer(Int32) :: n, i, j, k
 
     If ( .Not. Allocated(wc_idx) ) Call ibm_wall_cells_init
-    Call ibm_wall_sample(U, V, W)
+    If ( ibm_wm_Tf_fac > 0d0 ) Then
+       Call wall_loglaw(wc_uf)
+    Else
+       Call ibm_wall_sample(U, V, W)
+    End If
 
     !$acc kernels present(gwm_x,gwm_y,gwm_z)
     gwm_x = 0d0;  gwm_y = 0d0;  gwm_z = 0d0

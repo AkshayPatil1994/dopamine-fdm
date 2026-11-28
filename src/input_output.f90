@@ -52,7 +52,7 @@ Contains
 
     Namelist /IBM/ ibm_input_mode, ibm_method, ibm_pressure, ibm_wall_model_flag, &
                    ibm_sdf_file, ibm_objid_file, ks, nks, nsampling, ibm_surface_nsampling, &
-                   ibm_tau_nsampling, ibm_tau_interval, ibm_tau_fileout, ibm_wm_dm, ibm_wm_mode, &
+                   ibm_tau_nsampling, ibm_tau_interval, ibm_tau_fileout, ibm_wm_dm, ibm_wm_mode, ibm_wm_Tf_fac, &
                    ibm_T_bc_type, ibm_T_wall, ibm_z0, smooth_ibm
 
     Namelist /INITIAL_CONDITIONS/ Utarget, nstep_init, restart, t_start, &
@@ -332,6 +332,8 @@ Contains
        If ( ibm_wm_mode < 0 .Or. ibm_wm_mode > 1 ) Call abort_input( 'ERROR: ibm_wm_mode must be 0 or 1' )
        If ( ibm_wm_mode == 1 .And. ( ibm_method /= 1 .Or. ibm_wall_model_flag /= 1 .Or. vof_flow >= 1 ) ) &
             Call abort_input( 'ERROR: ibm_wm_mode = 1 needs ibm_method = 1, ibm_wall_model_flag = 1 and a single phase' )
+       If ( ibm_wm_Tf_fac < 0d0 .Or. ( ibm_wm_Tf_fac > 0d0 .And. ibm_wm_mode /= 1 ) ) &
+            Call abort_input( 'ERROR: ibm_wm_Tf_fac must be >= 0 and needs ibm_wm_mode = 1 when > 0' )
 #ifdef GPU_POISSON
        If ( pcg_precond < 1 .And. vof_flow >= 1 ) &
             Call abort_input( 'ERROR: the two-fluid solver in a GPU build needs the multigrid preconditioner (pcg_precond = 1)' )
@@ -510,6 +512,7 @@ Contains
           Write(*,'(A,I2)')     '   ibm_wm_mode (0 edge, 1 normal-sampled) = ', ibm_wm_mode
           If ( ibm_wm_mode == 1 .Or. ibm_tau_nsampling > 0 .Or. ibm_tau_interval > 0d0 ) &
                Write(*,'(A,E12.4)') '   ibm_wm_dm (<=0: 1.5 max(dx,dz)) = ', ibm_wm_dm
+          If ( ibm_wm_Tf_fac > 0d0 ) Write(*,'(A,F8.3)') '   ibm_wm_Tf_fac (sample filter) = ', ibm_wm_Tf_fac
           Write(*,'(A,I4)')     '   smooth_ibm (SDF corner-rounding passes, 0=off) = ', smooth_ibm
        End If
        Write(*,'(A,I8)')     '   nsampling                   = ', nsampling
@@ -693,6 +696,7 @@ Contains
     Call Mpi_bcast ( ibm_tau_fileout,    256, MPI_character, 0, MPI_COMM_WORLD, ierr )
     Call Mpi_bcast ( ibm_wm_dm,            1, MPI_real8,     0, MPI_COMM_WORLD, ierr )
     Call Mpi_bcast ( ibm_wm_mode,          1, MPI_integer,   0, MPI_COMM_WORLD, ierr )
+    Call Mpi_bcast ( ibm_wm_Tf_fac,        1, MPI_real8,     0, MPI_COMM_WORLD, ierr )
     Call Mpi_bcast ( cfl_adaptive,         1, MPI_integer,   0, MPI_COMM_WORLD, ierr )
     Call Mpi_bcast ( cfl_target,           1, MPI_real8,     0, MPI_COMM_WORLD, ierr )
     Call Mpi_bcast ( cfl_safety,           1, MPI_real8,     0, MPI_COMM_WORLD, ierr )
@@ -1946,6 +1950,7 @@ Contains
        End If
 
        Call write_wm_filter_state(Trim(Adjustl(fname)))
+       If ( Associated(snapshot_sidecar_hook) ) Call snapshot_sidecar_hook(Trim(Adjustl(fname)))
 
        End If
 
@@ -2087,6 +2092,7 @@ Contains
     wmf_seeded = .True.
 
   End Subroutine read_wm_filter_state
+
 
 
   !> Read temperature T from a restart file

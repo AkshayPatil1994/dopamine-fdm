@@ -480,6 +480,16 @@ Module global
   ! law from the velocity sampled ibm_wm_dm along the surface normal, applied as a force tau*A_true along the
   ! local tangent in each near-wall cell (no shear on the stair faces themselves)
   Integer(Int32) :: ibm_wm_mode = 0
+  ! ibm_wm_mode = 1: > 0 relaxes the sampled velocity in time with Tf = ibm_wm_Tf_fac*d/(kappa u_tau) (0 = off)
+  Real   (Int64) :: ibm_wm_Tf_fac = 0d0
+  ! Called by output_data with each snapshot name, for state kept by modules input_output cannot use (ibm_stress
+  ! writes its wall-model filter state; dopamine-ESEM builds input_output without them)
+  Abstract Interface
+     Subroutine sidecar_writer(snapshot_name)
+       Character(*), Intent(In) :: snapshot_name
+     End Subroutine sidecar_writer
+  End Interface
+  Procedure(sidecar_writer), Pointer :: snapshot_sidecar_hook => Null()
 
   ! cfl_adaptive 0=fixed,1=adaptive: dt follows cfl_target/cfl_safety within [dt_min,dt_max]; cfl_current is
   ! the global max

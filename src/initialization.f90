@@ -21,7 +21,7 @@ Module initialization
   Use ibm, Only : setup_ibm
   Use adv_hybrid, Only : adv_init
   Use monitor, Only : open_force_csv
-  Use ibm_stress, Only : ibm_stress_init
+  Use ibm_stress, Only : ibm_stress_init, ibm_read_filter_state
   Use synthetic_eddy_method, Only : init_inflow
   Use uav_actuator, Only : setup_uav
 #ifdef GPU_POISSON
@@ -730,6 +730,7 @@ Contains
     Allocate( tau_zu(1:nx ,1:nyg,1:2), tau_zv(1:nxg,1:ny ,1:2) )
     Allocate( tau_x(1:nx ,1:2,1:nzg), tau_z(1:nxg,1:2,1:nz ) )
     Call ibm_stress_init( ibm_method == 1 .And. vof_flow < 1 )
+    If ( restart == 1 .And. ibm_wm_mode == 1 .And. ibm_wm_Tf_fac > 0d0 ) Call ibm_read_filter_state
     ibm_stress_on = ( ibm_method == 1 .And. ibm_wall_model_flag == 1 .And. vof_flow < 1 )
     !$acc update device(ibm_stress_on)
 

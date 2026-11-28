@@ -93,9 +93,10 @@ def main():
         # clear_snapshots below would delete the average the restart must reload
         tavg_n = open(tavg_path(n), 'rb').read() if straight_tavg else None
         shutil.copy(os.path.join(tmp, 'fields', f'{fileout}.{n}'), os.path.join(tmp, 'restart', f'{fileout}.{n}'))
-        wmf = os.path.join(tmp, 'fields', f'{fileout}.{n}.wmf')   # wall-model filter state next to the snapshot
-        if os.path.exists(wmf):
-            shutil.copy(wmf, os.path.join(tmp, 'restart', f'{fileout}.{n}.wmf'))
+        for ext in ('wmf', 'ibmf'):   # wall-model filter states next to the snapshot
+            side = os.path.join(tmp, 'fields', f'{fileout}.{n}.{ext}')
+            if os.path.exists(side):
+                shutil.copy(side, os.path.join(tmp, 'restart', f'{fileout}.{n}.{ext}'))
 
         clear_snapshots(tmp)
         if tavg_n:

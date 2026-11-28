@@ -11,7 +11,8 @@ Module time_integration
   Use wallmodel
   Use sgs_models
   Use ibm
-  Use ibm_stress,       Only : ibm_stress_update, nu_const, ibm_stair_forces, ovr_u, ovr_v, ovr_w, ibm_wall_add_rhs
+  Use ibm_stress,       Only : ibm_stress_update, nu_const, ibm_stair_forces, ovr_u, ovr_v, ovr_w, ibm_wall_add_rhs, &
+                              ibm_wall_filter_step
   Use vof_pressure,     Only : vp_project_staircase, vp_mu, vp_mv, vp_mw
   Use scalar_transport,  Only : compute_rhs_scalar, apply_scalar_bc
   Use thermal_transport, Only : compute_rhs_temperature, apply_temperature_bc
@@ -221,6 +222,7 @@ Contains
     ! no update device is needed
     Call profiler_start(PROF_WALLMODEL)
     Call update_wm_filter(U,W)
+    Call ibm_wall_filter_step(U,V,W)
     Call compute_wall_model(U,V,W) ! sets the wall stress + EQWM ghost cells on old velocity
     Call update_ibm_stress
     Call profiler_stop(PROF_WALLMODEL)
