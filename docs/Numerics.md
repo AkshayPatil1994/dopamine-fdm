@@ -487,7 +487,7 @@ Checks: `ibm_tilted_plates` (exact $A_{true}$ and normals on periodic plates at 
 parity and restart tests of `ibm_stair_wm1_small`. With `ibm_wm_mode = 0` the solution is unchanged bit for bit.
 
 **Limitation: stair form drag on smooth slopes.** On periodic tilted plates at fixed forcing
-(z0/Δ = 2·10⁻³, Δ = H/128) the bulk velocity is 0.43, 0.38 and 0.39 of the flat value at 11.3°, 26.6° and 45°, and only 10–14 % of
+(z0/Δ = 5·10⁻⁴, Δ = H/32) the bulk velocity is 0.43, 0.38 and 0.39 of the flat value at 11.3°, 26.6° and 45°, and only 10–14 % of
 the drag is wall-model shear. The rest is staircase form drag. The wall model therefore sees a near-wall flow that is too slow, and $\tau_w$ is
 far too low. This is a property of the staircase, independent of the wall model. It is expected to matter less for rough surfaces
 (larger z0/Δ) and is absent on grid-aligned geometry.
