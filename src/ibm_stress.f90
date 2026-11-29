@@ -7,6 +7,8 @@ Module ibm_stress
   Use ieee_arithmetic, Only : ieee_value, ieee_quiet_nan
   Use wallmodel, Only : solve_u_tau_reichardt, solve_u_tau_rough, kappa_wm
   Use input_output, Only : write_distributed_field_block, read_distributed_field_block
+  Use boundary_conditions, Only : update_ghost_interior_planes, update_ghost_interior_planes_x, &
+                                  apply_periodic_bc_x, apply_periodic_bc_z
   Use ibm, Only : dup_cell_flags, ibm_wm_sample, ibm_E, phie, xe, xge, ze, zge, Uext, Vext, Wext, stencil_out, &
                   ext_fx_lo, ext_fx_hi, ext_cx_lo, ext_cx_hi, ext_fz_lo, ext_fz_hi, ext_cz_lo, ext_cz_hi, &
                   compute_normal_at_cc, find_stencil_u, find_stencil_v, find_stencil_w, trilinear_weights_u, &
@@ -48,6 +50,11 @@ Module ibm_stress
   ! face of a non-periodic axis), gwm_* = its share per such face, fwm_* = the resulting momentum source of U, V, W
   ! (kinematic, per unit volume); the closed-edge overrides are 0, set once (ovr_static)
   Real(Int64), Allocatable :: wc_fa(:,:), wc_no(:,:), wc_uf(:,:)
+  ! ibm_wm_slip = 1: wc_dv = control volume of each of the cell's faces (-x,+x,-y,+y,-z,+z) when it is a closed
+  ! stair face inside the arrays, else 0; dsl_* = right-hand side minus forcing on the closed faces (the momentum the
+  ! stage zeroing deletes); wc_fs = its tangential part returned to the cell (force on the fluid)
+  Real(Int64), Allocatable :: wc_dv(:,:), wc_fs(:,:)
+  Real(Int64), Allocatable, Dimension(:,:,:) :: dsl_u, dsl_v, dsl_w
   Logical :: wc_uf_seeded = .False.
   Real(Int64), Allocatable, Dimension(:,:,:) :: fwm_u, fwm_v, fwm_w, gwm_x, gwm_y, gwm_z
   Logical :: ovr_static = .False.
@@ -61,9 +68,16 @@ Contains
     Logical, Intent(In) :: full
 
     If ( Allocated(ovr_u) ) Then
-       !$acc exit data delete(ovr_u,ovr_v,ovr_w,nu_const,fwm_u,fwm_v,fwm_w,gwm_x,gwm_y,gwm_z)
-       Deallocate( ovr_u, ovr_v, ovr_w, nu_const, fwm_u, fwm_v, fwm_w, gwm_x, gwm_y, gwm_z )
+       !$acc exit data delete(ovr_u,ovr_v,ovr_w,nu_const,fwm_u,fwm_v,fwm_w,gwm_x,gwm_y,gwm_z,dsl_u,dsl_v,dsl_w)
+       Deallocate( ovr_u, ovr_v, ovr_w, nu_const, fwm_u, fwm_v, fwm_w, gwm_x, gwm_y, gwm_z, dsl_u, dsl_v, dsl_w )
     End If
+    If ( full .And. ibm_wm_slip == 1 ) Then
+       Allocate( dsl_u(nx,nyg,nzg), dsl_v(nxg,ny,nzg), dsl_w(nxg,nyg,nz) )
+    Else
+       Allocate( dsl_u(1,1,1), dsl_v(1,1,1), dsl_w(1,1,1) )
+    End If
+    dsl_u = 0d0;  dsl_v = 0d0;  dsl_w = 0d0
+    !$acc enter data copyin(dsl_u,dsl_v,dsl_w)
     If ( full .And. ibm_wm_mode == 1 ) Then
        Allocate( fwm_u(nx,nyg,nzg), fwm_v(nxg,ny,nzg), fwm_w(nxg,nyg,nz) )
        Allocate( gwm_x(nxg,nyg,nzg), gwm_y(nxg,nyg,nzg), gwm_z(nxg,nyg,nzg) )
@@ -356,8 +370,8 @@ Contains
     End Do
     Allocate( wc_idx(3,n_wc), wc_img(3,3,n_wc), wc_oid(n_wc), wc_ok(n_wc), wc_cs(nxg,nzg), wc_ce(nxg,nzg) )
     Allocate( wc_nrm(3,n_wc), wc_area(n_wc), wc_d(n_wc), wc_wgt(8,3,n_wc), wc_us(3,n_wc), wc_tau(3,n_wc) )
-    Allocate( wc_fa(3,n_wc), wc_no(3,n_wc), wc_uf(3,n_wc) )
-    wc_img = 1;  wc_wgt = 0d0;  wc_us = 0d0;  wc_tau = 0d0;  wc_fa = 0d0;  wc_uf = 0d0
+    Allocate( wc_fa(3,n_wc), wc_no(3,n_wc), wc_uf(3,n_wc), wc_dv(6,n_wc), wc_fs(3,n_wc) )
+    wc_img = 1;  wc_wgt = 0d0;  wc_us = 0d0;  wc_tau = 0d0;  wc_fa = 0d0;  wc_uf = 0d0;  wc_dv = 0d0;  wc_fs = 0d0
     wc_cs = 1;  wc_ce = 0
 
     n = 0;  nfb = 0
@@ -384,6 +398,12 @@ Contains
              wc_no(2,n) = n_open(phie(i,j-1,k), j > 2) + n_open(phie(i,j+1,k), j < nyg-1)
              wc_no(3,n) = n_open(phie(i,j,k-1), kg > 1 .Or. z_bc_type == 0) + &
                           n_open(phie(i,j,k+1), kg < nzm_global .Or. z_bc_type == 0)
+             If ( phie(i-1,j,k) < 0d0 ) wc_dv(1,n) = dx*(y(j)-y(j-1))*(ze(k)-ze(k-1))
+             If ( phie(i+1,j,k) < 0d0 .And. i <= nx ) wc_dv(2,n) = dx*(y(j)-y(j-1))*(ze(k)-ze(k-1))
+             If ( phie(i,j-1,k) < 0d0 ) wc_dv(3,n) = dx*(yg(j)-yg(j-1))*(ze(k)-ze(k-1))
+             If ( phie(i,j+1,k) < 0d0 ) wc_dv(4,n) = dx*(yg(j+1)-yg(j))*(ze(k)-ze(k-1))
+             If ( phie(i,j,k-1) < 0d0 ) wc_dv(5,n) = dx*(y(j)-y(j-1))*(zge(k)-zge(k-1))
+             If ( phie(i,j,k+1) < 0d0 .And. k <= nz ) wc_dv(6,n) = dx*(y(j)-y(j-1))*(zge(k+1)-zge(k))
              wc_oid(n)  = 0
              Do d = 1, 3
                 Do sgn = -1, 1, 2
@@ -422,6 +442,7 @@ Contains
     If ( myid == 0 ) Write(*,'(A,I0,A,ES10.3,A,I0,A)') ' IBM wall cells: ', n, ', sampled at ', ibm_wm_dm, &
          ' m along the normal; ', gfb, ' without a fluid stencil (cell-centre fallback)'
     !$acc enter data copyin(wc_idx,wc_img,wc_oid,wc_ok,wc_cs,wc_ce,wc_nrm,wc_area,wc_d,wc_wgt,wc_us,wc_tau,wc_fa,wc_no,wc_uf)
+    !$acc enter data copyin(wc_dv,wc_fs)
 
   Contains
 
@@ -698,10 +719,16 @@ Contains
   End Subroutine ibm_wall_force
 
 
-  !> Add the ibm_wm_mode = 1 wall-shear source to the momentum right-hand sides
-  Subroutine ibm_wall_add_rhs(Fu, Fv, Fw)
+  !> Add the ibm_wm_mode = 1 wall-shear source to the momentum right-hand sides. With ibm_wm_slip = 1 also give
+  !  back the tangential part of the momentum that the right-hand side puts on the closed stair faces of each wall
+  !  cell (minus the forcing): the stage zeroing deletes it, which acts as a form drag of the steps along a sloped
+  !  surface. Its normal part stays deleted (impermeability); on a grid-aligned wall it is all normal or zero
+  Subroutine ibm_wall_add_rhs(Fu, Fv, Fw, mu, mv, mw)
 
     Real(Int64), Intent(InOut) :: Fu(2:nx-1,2:nyg-1,2:nzg-1), Fv(2:nxg-1,2:ny-1,2:nzg-1), Fw(2:nxg-1,2:nyg-1,2:nz-1)
+    Real(Int64), Intent(In)    :: mu(nx,nyg,nzg), mv(nxg,ny,nzg), mw(nxg,nyg,nz)
+    Integer(Int32) :: n, i, j, k
+    Real(Int64) :: d1, d2, d3, dn
 
     If ( ibm_wm_mode /= 1 ) Return
     !$acc kernels present(Fu,Fv,Fw,fwm_u,fwm_v,fwm_w)
@@ -709,6 +736,73 @@ Contains
     Fv = Fv + fwm_v(2:nxg-1,2:ny-1,2:nzg-1)
     Fw = Fw + fwm_w(2:nxg-1,2:nyg-1,2:nz-1)
     !$acc end kernels
+    If ( ibm_wm_slip /= 1 ) Return
+
+    !$acc kernels present(Fu,Fv,Fw,mu,mv,mw,dsl_u,dsl_v,dsl_w)
+    dsl_u = 0d0;  dsl_v = 0d0;  dsl_w = 0d0
+    dsl_u(2:nx-1,2:nyg-1,2:nzg-1) = ( Fu - dPdx )*( 1d0 - mu(2:nx-1,2:nyg-1,2:nzg-1) )
+    dsl_v(2:nxg-1,2:ny-1,2:nzg-1) = Fv*( 1d0 - mv(2:nxg-1,2:ny-1,2:nzg-1) )
+    dsl_w(2:nxg-1,2:nyg-1,2:nz-1) = ( Fw - dPdz )*( 1d0 - mw(2:nxg-1,2:nyg-1,2:nz-1) )
+    !$acc end kernels
+    ! halo planes as for the velocities: seams, then the periodic wrap
+    Call update_ghost_interior_planes(dsl_u, 1);  Call update_ghost_interior_planes(dsl_v, 2)
+    Call update_ghost_interior_planes(dsl_w, 3)
+    Call update_ghost_interior_planes_x(dsl_u, 1);  Call update_ghost_interior_planes_x(dsl_v, 2)
+    Call update_ghost_interior_planes_x(dsl_w, 2)
+    If ( x_bc_type == 0 ) Then
+       Call apply_periodic_bc_x(dsl_u, 1);  Call apply_periodic_bc_x(dsl_v, 2);  Call apply_periodic_bc_x(dsl_w, 2)
+    End If
+    If ( z_bc_type == 0 ) Then
+       Call apply_periodic_bc_z(dsl_u, 1);  Call apply_periodic_bc_z(dsl_v, 2);  Call apply_periodic_bc_z(dsl_w, 3)
+    End If
+
+    !$acc kernels present(gwm_x,gwm_y,gwm_z)
+    gwm_x = 0d0;  gwm_y = 0d0;  gwm_z = 0d0
+    !$acc end kernels
+    !$acc parallel loop gang vector private(i,j,k,d1,d2,d3,dn) &
+    !$acc present(wc_idx,wc_dv,wc_nrm,wc_no,wc_fs,dsl_u,dsl_v,dsl_w,gwm_x,gwm_y,gwm_z)
+    Do n = 1, n_wc
+       i = wc_idx(1,n);  j = wc_idx(2,n);  k = wc_idx(3,n)
+       d1 = 0d0;  d2 = 0d0;  d3 = 0d0
+       If ( wc_dv(1,n) > 0d0 ) d1 = d1 + wc_dv(1,n)*dsl_u(i-1,j,k)
+       If ( wc_dv(2,n) > 0d0 ) d1 = d1 + wc_dv(2,n)*dsl_u(i,j,k)
+       If ( wc_dv(3,n) > 0d0 ) d2 = d2 + wc_dv(3,n)*dsl_v(i,j-1,k)
+       If ( wc_dv(4,n) > 0d0 ) d2 = d2 + wc_dv(4,n)*dsl_v(i,j,k)
+       If ( wc_dv(5,n) > 0d0 ) d3 = d3 + wc_dv(5,n)*dsl_w(i,j,k-1)
+       If ( wc_dv(6,n) > 0d0 ) d3 = d3 + wc_dv(6,n)*dsl_w(i,j,k)
+       dn = d1*wc_nrm(1,n) + d2*wc_nrm(2,n) + d3*wc_nrm(3,n)
+       wc_fs(1,n) = Merge(d1 - dn*wc_nrm(1,n), 0d0, wc_no(1,n) > 0.5d0)
+       wc_fs(2,n) = Merge(d2 - dn*wc_nrm(2,n), 0d0, wc_no(2,n) > 0.5d0)
+       wc_fs(3,n) = Merge(d3 - dn*wc_nrm(3,n), 0d0, wc_no(3,n) > 0.5d0)
+       gwm_x(i,j,k) = wc_fs(1,n)/Max(wc_no(1,n), 1d0)
+       gwm_y(i,j,k) = wc_fs(2,n)/Max(wc_no(2,n), 1d0)
+       gwm_z(i,j,k) = wc_fs(3,n)/Max(wc_no(3,n), 1d0)
+    End Do
+
+    !$acc parallel loop collapse(3) present(Fu,gwm_x,mu,y,z)
+    Do k = 2, nzg-1
+       Do j = 2, nyg-1
+          Do i = 2, nx-1
+             Fu(i,j,k) = Fu(i,j,k) + mu(i,j,k)*( gwm_x(i,j,k) + gwm_x(i+1,j,k) )/( dx*(y(j)-y(j-1))*(z(k)-z(k-1)) )
+          End Do
+       End Do
+    End Do
+    !$acc parallel loop collapse(3) present(Fv,gwm_y,mv,yg,z)
+    Do k = 2, nzg-1
+       Do j = 2, ny-1
+          Do i = 2, nxg-1
+             Fv(i,j,k) = Fv(i,j,k) + mv(i,j,k)*( gwm_y(i,j,k) + gwm_y(i,j+1,k) )/( dx*(yg(j+1)-yg(j))*(z(k)-z(k-1)) )
+          End Do
+       End Do
+    End Do
+    !$acc parallel loop collapse(3) present(Fw,gwm_z,mw,y,zg)
+    Do k = 2, nz-1
+       Do j = 2, nyg-1
+          Do i = 2, nxg-1
+             Fw(i,j,k) = Fw(i,j,k) + mw(i,j,k)*( gwm_z(i,j,k) + gwm_z(i,j,k+1) )/( dx*(y(j)-y(j-1))*(zg(k+1)-zg(k)) )
+          End Do
+       End Do
+    End Do
 
   End Subroutine ibm_wall_add_rhs
 

@@ -231,7 +231,7 @@ Contains
     Call compute_rhs_u(U,V,W,Fu1)
     Call compute_rhs_v(U,V,W,Fv1)
     Call compute_rhs_w(U,V,W,Fw1)
-    Call ibm_wall_add_rhs(Fu1, Fv1, Fw1)
+    Call ibm_wall_add_rhs(Fu1, Fv1, Fw1, vp_mu, vp_mv, vp_mw)
     Call profiler_stop(PROF_RHS)
 
     ! Scalar RHS from the same stage-start state (C, T, U,V,W) as the momentum RHS so the scalar RK3 sees
@@ -372,7 +372,7 @@ Contains
     Call compute_rhs_u(U,V,W,Fu2)
     Call compute_rhs_v(U,V,W,Fv2)
     Call compute_rhs_w(U,V,W,Fw2)
-    Call ibm_wall_add_rhs(Fu2, Fv2, Fw2)
+    Call ibm_wall_add_rhs(Fu2, Fv2, Fw2, vp_mu, vp_mv, vp_mw)
     Call profiler_stop(PROF_RHS)
 
     ! Scalar RHS from the same stage-start state (C, T, U,V,W) as the momentum RHS so the scalar RK3 sees
@@ -505,7 +505,7 @@ Contains
     Call compute_rhs_u(U,V,W,Fu3)
     Call compute_rhs_v(U,V,W,Fv3)
     Call compute_rhs_w(U,V,W,Fw3)
-    Call ibm_wall_add_rhs(Fu3, Fv3, Fw3)
+    Call ibm_wall_add_rhs(Fu3, Fv3, Fw3, vp_mu, vp_mv, vp_mw)
     Call profiler_stop(PROF_RHS)
 
     ! Scalar RHS from the same stage-start state (C, T, U,V,W) as the momentum RHS so the scalar RK3 sees

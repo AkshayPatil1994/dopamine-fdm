@@ -486,6 +486,27 @@ The riser pressure is unchanged: the staircase still carries form drag along the
 Checks: `ibm_tilted_plates` (exact $A_{true}$ and normals on periodic plates at 26.6° and 45°, dump = `ibm_forces.csv`, 1 = 4 ranks) and the
 parity and restart tests of `ibm_stair_wm1_small`. With `ibm_wm_mode = 0` the solution is unchanged bit for bit.
 
+**Limitation: stair form drag on smooth slopes.** On periodic tilted plates at fixed forcing
+(z0/Δ = 2·10⁻³, Δ = H/128) the bulk velocity is 0.43, 0.38 and 0.39 of the flat value at 11.3°, 26.6° and 45°, and only 10–14 % of
+the drag is wall-model shear. The rest is staircase form drag. The wall model therefore sees a near-wall flow that is too slow, and $\tau_w$ is
+far too low. This is a property of the staircase, independent of the wall model. It is expected to matter less for rough surfaces
+(larger z0/Δ) and is absent on grid-aligned geometry.
+
+**Slippery staircase (`ibm_wm_slip = 1`, experimental).** At every stage, the right-hand side of each closed stair face (minus the
+mean forcing) is the momentum that the stage zeroing deletes. Per wall cell, these donors are summed with their control volumes into
+$\mathbf{D}$. The tangential part $\mathbf{D} - (\mathbf{D}\cdot\mathbf{n})\mathbf{n}$ is returned to the cell's open faces in the
+same way as the wall-model force. The normal part stays deleted (impermeability). The return is bounded by what was removed. On
+grid-aligned walls the deleted momentum is normal, so the return is zero there. This is the momentum-form counterpart of the free-slip
+staircase of ocean C-grid models (Adcroft & Marshall 1998). The donor halos are filled by the seam exchange and the periodic wrap.
+
+Results on the same plates, restarted from the mode-1 fields:
+- **45°:** $U_b$ recovers to 0.57 of flat, still rising, and the wall-model share rises to 0.59.
+- **11.3° and 26.6°:** $U_b$ is 0.44 and 0.42 of flat. Here the stair drag is mostly stagnation pressure on the risers, which slip
+  leaves untouched.
+- **Aligned cube array:** $U_b$ changes by +2 %, within run-to-run scatter.
+
+Checks: parity of `ibm_stair_slip_small` (1 = 4 ranks, CPU = GPU). With `ibm_wm_slip = 0` the solution is unchanged bit for bit.
+
 ### 7.2 Log-law Newton iteration
 
 The friction velocity $u_\tau$ is obtained by a Newton iteration on the log-law /

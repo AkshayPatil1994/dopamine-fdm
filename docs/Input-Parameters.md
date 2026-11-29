@@ -142,6 +142,7 @@ Ghost-cell or staircase immersed boundaries from a precomputed signed-distance f
 | `ibm_wm_mode` | `0` | Staircase wall model (`ibm_method=1`, `ibm_wall_model_flag=1`, single phase): `0` log law per closed edge from the first-cell velocity along the grid axes; `1` log law from the velocity sampled `ibm_wm_dm` from the true surface along the SDF normal, applied as the force $\tau_w A_{true}$ along the local tangent in each near-wall cell (no shear on the stair faces). Use `1` on sloped terrain (Numerics §7.1c). |
 | `ibm_wm_dm` | `0.0` | Sampling distance [m] of `ibm_wm_mode=1` and of the stress dump; `≤0` = 1.5·max(dx, dz). A sample point whose stencil touches a closed face is moved outward in quarter-cell steps, so the effective minimum is about one cell normal to the wall. |
 | `ibm_wm_Tf_fac` | `0.0` | `ibm_wm_mode=1`: `>0` filters the sampled velocity in time, $T_f$ = `ibm_wm_Tf_fac`·d/(κ u_τ) (Yang, Park & Moin 2017), once per step; the state is saved next to each snapshot as `.ibmf` and read on restart. `0` off. |
+| `ibm_wm_slip` | `0` | Experimental, needs `ibm_wm_mode=1` and `ibm_pressure=2`. `1` returns the tangential part of the momentum deleted at the closed stair faces to the near-wall cells (slippery staircase). It reduces the staircase form drag on steep slopes, but not on shallow ones, where the drag is riser pressure (Numerics §7.1c). `0` off. |
 | `smooth_ibm` | `0` | Jacobi smoothing passes on `phi` before the ghost lists are built; rounds sharp SDF corners to avoid Gibbs ringing. |
 
 ## INITIAL_CONDITIONS

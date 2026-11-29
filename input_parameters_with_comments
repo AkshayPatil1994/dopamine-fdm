@@ -171,6 +171,7 @@
   ibm_wm_mode       = 0,     ! staircase wall model: 0 per stair edge | 1 sampled along the SDF normal, tau*A_true along the tangent
   ibm_wm_dm         = 0.0,   ! [m] sampling distance of ibm_wm_mode=1 and the dump (<=0: 1.5 max(dx,dz))
   ibm_wm_Tf_fac     = 0.0,   ! ibm_wm_mode=1: temporal filter of the sample, Tf = fac*d/(kappa u_tau) (0=off)
+  ibm_wm_slip       = 0,     ! ibm_wm_mode=1, ibm_pressure=2: 1 returns the tangential deleted stair momentum (experimental)
   ibm_T_bc_type(0)    = 0,   ! 0 adiabatic | 1 isothermal (needs boussinesq_flag=1)
   ibm_T_wall(0)       = 0.0, ! [K]
   ibm_z0(0)           = 0.0, ! [m]; 0 = smooth log law
