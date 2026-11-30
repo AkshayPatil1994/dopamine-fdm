@@ -993,6 +993,10 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME vof_wave_series
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/regression/vof_wave_series/check_series.py
                 --exe $<TARGET_FILE:dopamine> --mpirun ${TEST_MPIRUN})
+    # Solitary wave inlet (wave_type 5, H/d = 0.3): crest height, celerity and tail at five gauges over 9 m
+    add_test(NAME vof_solitary
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/regression/vof_solitary/check_solitary.py
+                --exe $<TARGET_FILE:dopamine> --mpirun ${TEST_MPIRUN})
     # Mirror symmetry of the wall padding of the momentum stencils (free-slip Taylor-Green vortex, ratio 1)
     add_test(NAME vof_tgv_mirror_symmetry
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/regression/vof_tgv_mirror/check_mirror.py

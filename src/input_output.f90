@@ -566,7 +566,7 @@ Contains
        End If
        If ( uav_active >= 1 ) Write(*,'(A,I2)') '   uav_active                   = ', uav_active
        If ( wave_type > 0 ) Then
-          Write(*,'(A,I2)')    '   wave_type (1 Airy,2 stream function,3 JONSWAP,4 series) = ', wave_type
+          Write(*,'(A,I2)')    '   wave_type (1 Airy,2 stream fn,3 JONSWAP,4 series,5 solitary) = ', wave_type
           Write(*,'(A,2E12.4)') '   wave_gen_len, wave_abs_len   = ', wave_gen_len, wave_abs_len
           If ( current_type > 0 ) Write(*,'(A,I2)') '   current_type                 = ', current_type
           If ( wave_turb == 1 ) Write(*,'(A)') '   wave_turb=1 (precursor fluctuation on the wave inlet)'
@@ -1132,7 +1132,7 @@ Contains
     If ( wave_turb /= 0 .And. wave_turb /= 1 ) Call abort_input( 'ERROR: &WAVES wave_turb must be 0 or 1' )
     If ( wave_turb == 1 .And. ( wave_type <= 0 .Or. Len_trim(inflow_recycle_file) == 0 ) ) &
          Call abort_input( 'ERROR: &WAVES wave_turb=1 needs wave_type>0 and inflow_recycle_file (the precursor slice)' )
-    If ( wave_type < 0 .Or. wave_type > 4 ) Call abort_input( 'ERROR: &WAVES wave_type must be 0..4' )
+    If ( wave_type < 0 .Or. wave_type > 5 ) Call abort_input( 'ERROR: &WAVES wave_type must be 0..5' )
     If ( wave_type > 0 ) Then
        If ( vof_active < 1 .Or. vof_flow < 1 ) &
             Call abort_input( 'ERROR: &WAVES wave_type>0 requires vof_active=1 and vof_flow=1' )
@@ -1175,6 +1175,13 @@ Contains
                Call abort_input( 'ERROR: &WAVES wave_series_pad must be >= 0 and wave_series_taper in [0, 0.5)' )
           If ( wave_series_fmax > 0d0 .And. wave_series_fmax <= wave_series_fmin ) &
                Call abort_input( 'ERROR: &WAVES wave_series_fmax must exceed wave_series_fmin' )
+       Else If ( wave_type == 5 ) Then
+          If ( wave_height <= 0d0 .Or. wave_height >= 0.78d0*vof_level ) &
+               Call abort_input( 'ERROR: &WAVES wave_type 5 (solitary) needs 0 < wave_height < 0.78 vof_level' )
+          If ( wave_ramp_time > 0d0 .Or. current_type > 0 ) &
+               Call abort_input( 'ERROR: &WAVES wave_type 5 (solitary) enters from still water: no wave_ramp_time, no current' )
+          If ( wave_height > 0.5d0*vof_level ) &
+               Write(*,'(A)') ' WARNING: solitary wave H/d > 0.5: the third-order profile is inaccurate, expect a trailing tail'
        Else If ( wave_type <= 2 ) Then
           If ( wave_period <= 0d0 .Or. wave_height <= 0d0 ) &
                Call abort_input( 'ERROR: &WAVES wave_type 1/2 need wave_period > 0 and wave_height > 0' )
@@ -1187,8 +1194,9 @@ Contains
        If ( vof_level <= 0d0 .Or. vof_level >= Ly_i ) Call abort_input( 'ERROR: &VOF vof_level must lie inside (0, Ly) for waves' )
        If ( wave_type <= 2 .And. 0.5d0*wave_height >= vof_level ) &
             Write(*,'(A)') ' WARNING: wave amplitude is not smaller than the still-water depth vof_level'
-       If ( wave_type <= 2 .And. vof_level + 0.5d0*wave_height >= Ly_i ) &
-            Call abort_input( 'ERROR: &WAVES the wave crest reaches the top of the domain (vof_level + H/2 >= Ly)' )
+       If ( ( wave_type <= 2 .And. vof_level + 0.5d0*wave_height >= Ly_i ) .Or. &
+            ( wave_type == 5 .And. vof_level + wave_height >= Ly_i ) ) &
+            Call abort_input( 'ERROR: &WAVES the wave crest reaches the top of the domain' )
     End If
     If ( vof_flow >= 1 .And. restart == 1 .And. t_start < 0d0 .And. cfl_adaptive == 1 ) Then
        ! without t_start the restart clock is nstep_init*dt, which is wrong under adaptive dt

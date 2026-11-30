@@ -3,7 +3,8 @@
 !  zones. wave_type 1 linear (Airy), 2 Rienecker-Fenton stream function, 3 JONSWAP (wave_Hs, wave_Tp,
 !  wave_gamma) as wave_nfreq linear components with seeded random phases, finite-depth dispersion and Wheeler
 !  stretching; 4 an elevation record eta(t) (wave_series_file) FFT-decomposed into linear components
-!  with finite-depth dispersion and Wheeler stretching, the record time being the simulation time. A mean
+!  with finite-depth dispersion and Wheeler stretching, the record time being the simulation time; 5 a single
+!  solitary wave of height wave_height, third order in H/d (Grimshaw 1971). A mean
 !  current (current_type) adds to the water velocity as a throughflow. Above the surface the water velocity is
 !  undefined; the air carries the uniform return flow of the wave alone, u_air = -Q/(Ly - d - eta), Q the wave
 !  volume flux of the water column, so the inlet flux is zero without a current and the current flux with one.
@@ -29,6 +30,15 @@ Module waves
   Integer(Int32) :: sf_n = 0
   Real(Int64) :: sf_k = 0d0, sf_c = 0d0, sf_ubar = 0d0, sf_q = 0d0, sf_r = 0d0
   Real(Int64) :: sf_b(0:SF_MAX_N) = 0d0, sf_e(0:SF_MAX_N) = 0d0
+  ! solitary wave (wave_type 5): H/d, decay rate alpha, celerity, crest position at t = 0
+  Real(Int64) :: sw_eps = 0d0, sw_al = 0d0, sw_c = 0d0, sw_x0 = 0d0
+  ! third-order coefficients in eps = H/d, S = sech^2(alpha (x - x0 - c t)/d), Y = y/d (rederived from potential
+  ! flow with the kinematic and Bernoulli surface conditions): eta/d = sum eps^o sw_e(n,o) S^n,
+  ! u/sqrt(g d) = sum eps^o Y^(2m) sw_u(n,m,o) S^n; v follows from continuity, so the field is divergence-free
+  Real(Int64), Parameter :: sw_e(3,3) = Reshape([1d0, 0d0, 0d0,  -0.75d0, 0.75d0, 0d0,  0.625d0, -151d0/80d0, 101d0/80d0], [3,3])
+  Real(Int64), Parameter :: sw_u(3,0:2,3) = Reshape([1d0, 0d0, 0d0,  0d0, 0d0, 0d0,  0d0, 0d0, 0d0, &
+       0.25d0, -1d0, 0d0,  -1.5d0, 2.25d0, 0d0,  0d0, 0d0, 0d0, &
+       -0.475d0, -0.2d0, 1.2d0,  1.5d0, 3.75d0, -7.5d0,  0.375d0, -45d0/16d0, 45d0/16d0], [3,3,3])
   ! m, mv: water fraction (x ramp) at the u/w and v heights
   Real(Int64), Allocatable, Dimension(:) :: wv_in_u, wv_in_v, wv_in_m, wv_in_mv
   Real(Int64) :: wv_in_eta = 0d0
@@ -69,6 +79,7 @@ Contains
 
   Subroutine wave_init
 
+    Use mpi, Only : myid
     Integer(Int32) :: i, nf
     Real(Int64) :: om, fp, fmin, fmax, df, f, sigma, r, alpha_j, m0, sj, pi_
     Real(Int64), Allocatable :: sp(:)
@@ -124,6 +135,15 @@ Contains
        Deallocate( sp, seed )
     Case(4)
        Call wave_series_init
+    Case(5)
+       wv_n = 0
+       sw_eps = wave_height/wv_d
+       sw_al = Sqrt(0.75d0*sw_eps)*(1d0 - 0.625d0*sw_eps + 71d0/128d0*sw_eps**2)
+       sw_c = Sqrt(wv_g*wv_d*(1d0 + sw_eps - sw_eps**2/20d0 - 3d0/70d0*sw_eps**3))
+       ! start with the crest upstream so that eta(0,0) = 1e-3 H: the wave enters from still water without a ramp
+       sw_x0 = -Atanh(Sqrt(1d0 - 1d-3))*wv_d/sw_al
+       If ( myid == 0 ) Write(*,'(A,F8.4,A,F8.4,A,F8.4,A)') ' solitary wave: H/d =', sw_eps, ', c =', sw_c, &
+            ' m/s, crest at x = 0 at t =', -sw_x0/sw_c, ' s'
     Case Default
        wv_n = 0
     End Select
@@ -400,10 +420,17 @@ Contains
   Function wave_eta_raw(x, t) Result(eta)
 
     Real(Int64), Intent(In) :: x, t
-    Real(Int64) :: eta
-    Integer(Int32) :: i, j
+    Real(Int64) :: eta, s, th
+    Integer(Int32) :: i, j, o
 
     eta = 0d0
+    If ( wave_type == 5 ) Then
+       Call sw_shape(x, t, s, th)
+       Do o = 1, 3
+          eta = eta + sw_eps**o*wv_d*(sw_e(1,o)*s + sw_e(2,o)*s**2 + sw_e(3,o)*s**3)
+       End Do
+       Return
+    End If
     If ( wave_type == 2 ) Then
        Do j = 0, sf_n
           eta = eta + sf_e(j)*Cos(Real(j,Int64)*(sf_k*x - 2d0*4d0*Atan(1d0)*t/wave_period + wave_phase))
@@ -424,9 +451,26 @@ Contains
     Real(Int64), Intent(In)  :: x, y, t
     Real(Int64), Intent(Out) :: u, v
     Integer(Int32) :: i, j
-    Real(Int64) :: th, ye, eta, ch, sh, kd, jj
+    Real(Int64) :: th, ye, eta, ch, sh, kd, jj, s, yy, cf
+    Integer(Int32) :: o, m, n
 
     u = 0d0;  v = 0d0
+    If ( wave_type == 5 ) Then
+       Call sw_shape(x, t, s, th)
+       yy = Min(y, wv_d + wave_eta_raw(x, t))/wv_d
+       Do o = 1, 3
+          Do m = 0, 2
+             Do n = 1, 3
+                cf = sw_eps**o*sw_u(n,m,o)*s**n*yy**(2*m)
+                u = u + cf
+                v = v + 2*n*cf*yy/(2*m + 1)
+             End Do
+          End Do
+       End Do
+       u = Sqrt(wv_g*wv_d)*u
+       v = Sqrt(wv_g*wv_d)*sw_al*th*v
+       Return
+    End If
     If ( wave_type == 2 ) Then
        th = sf_k*x - 2d0*4d0*Atan(1d0)*t/wave_period + wave_phase
        ye = Min(y, wv_d + wave_eta_raw(x, t))
@@ -459,6 +503,18 @@ Contains
     End Do
 
   End Subroutine wave_vel_raw
+
+
+  !> S = sech^2 and tanh of the solitary-wave phase at (x, t)
+  Subroutine sw_shape(x, t, s, th)
+
+    Real(Int64), Intent(In)  :: x, t
+    Real(Int64), Intent(Out) :: s, th
+
+    th = Tanh(sw_al*(x - sw_x0 - sw_c*t)/wv_d)
+    s = 1d0 - th*th
+
+  End Subroutine sw_shape
 
 
   !> cosh(a)/cosh(b) and sinh(a)/cosh(b) for 0 <= a <= b without overflow
@@ -673,7 +729,7 @@ Contains
     Real(Int64), Intent(Out) :: eta, uc(nyg), vf(ny)
     Integer(Int32), Parameter :: nq = 80
     Integer(Int32) :: j, m
-    Real(Int64) :: q, ys, u, v, hs, dys, ua, cf, uf0
+    Real(Int64) :: q, ys, u, v, hs, dys, ua, cf, uf0, fs
     Integer(Int32) :: jj
     Real(Int64) :: eraw, cj(SF_MAX_N), sj(SF_MAX_N), th
 
@@ -697,6 +753,13 @@ Contains
        Call vel_at(ys)
        q = q + Merge(0.5d0, 1d0, m == 0 .Or. m == nq)*(u - uf0)*dys
     End Do
+    ! solitary wave: a permanent form moving into still water carries exactly q = c eta; scale the truncated
+    ! velocity to it so that the inlet flux matches the rise of the surface (a mismatch radiates spurious waves)
+    fs = 1d0
+    If ( wave_type == 5 .And. q > 0d0 ) Then
+       fs = sw_c*eta/q
+       q = sw_c*eta
+    End If
     ua = -q/Max(Ly_i - hs, 1d-12)
     ! cell-averaged inlet velocity: the water part of each cell moves with the wave, the air part with the
     ! return flow, so that the face velocities integrate to the same zero net flux as the analytic profile
@@ -705,12 +768,12 @@ Contains
        jj = Min(Max(j, 2), nyg-1)
        cf = Min(1d0, Max(0d0, (hs - y(jj-1))/(y(jj) - y(jj-1))))
        Call vel_at(Max(Min(yg(jj), hs), 0d0))
-       uc(j) = cf*( u + Merge(0d0, current_vel(yg(jj), t), wave_type == 2) ) + (1d0 - cf)*ua
+       uc(j) = cf*( fs*u + Merge(0d0, current_vel(yg(jj), t), wave_type == 2) ) + (1d0 - cf)*ua
     End Do
     Do j = 1, ny
        If ( y(j) <= hs ) Then
           Call vel_at(Max(y(j), 0d0))
-          vf(j) = v
+          vf(j) = fs*v
        Else
           vf(j) = 0d0
        End If

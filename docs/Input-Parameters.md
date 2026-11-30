@@ -357,8 +357,8 @@ Numerical wave flume: Dirichlet wave inlet plus relaxation zones. Needs `vof_flo
 
 | Parameter | Default | Meaning / how to use |
 |---|---|---|
-| `wave_type` | `0` | `0` off; `1` linear; `2` Rienecker–Fenton stream function; `3` JONSWAP; `4` elevation time series (`wave_series_file`). |
-| `wave_height, wave_period, wave_phase` | `0`, `1`, `0` | Types 1–2. A warning is printed if `wave_height` (or `wave_Hs`) is set with `wave_type=0`. |
+| `wave_type` | `0` | `0` off; `1` linear; `2` Rienecker–Fenton stream function; `3` JONSWAP; `4` elevation time series (`wave_series_file`); `5` solitary wave of height `wave_height` (no ramp, no current, `H/d < 0.78`). |
+| `wave_height, wave_period, wave_phase` | `0`, `1`, `0` | Types 1–2; type 5 uses `wave_height` only. A warning is printed if `wave_height` (or `wave_Hs`) is set with `wave_type=0`. |
 | `wave_sf_n` | `16` | Fourier order (type 2). |
 | `wave_current_mode` | `1` | `1` zero mean volume flux (closed flume); `2` zero mean Eulerian velocity. With a current (`current_type=1`, stream function) the mean flux is `current_U·d` (mode 1) or the mean Eulerian velocity is `current_U` (mode 2). |
 | `wave_Hs, wave_Tp, wave_gamma` | `0`, `1`, `3.3` | JONSWAP significant height, peak period, peak enhancement. |

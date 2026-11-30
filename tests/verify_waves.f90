@@ -186,6 +186,43 @@ Program verify_waves
      Write(*,*) 'FAIL Hs';  nfail = nfail + 1
   End If
 
+  ! ---- solitary wave, H/d = 0.1 and 0.3: crest height, celerity, flux q = c eta and kinematic condition to
+  !      third order, exact continuity of (u, v)
+  Do j = 1, 2
+     wave_type = 5;  wave_height = Merge(0.05d0, 0.15d0, j == 1)
+     If ( Allocated(wv_in_u) ) Deallocate( wv_in_u, wv_in_v, wv_in_m, wv_in_mv )
+     Call wave_init
+     ts = 1.3d0
+     ex = sw_x0 + sw_c*ts
+     errmax = 0d0;  res_b = 0d0;  res_k = 0d0
+     Do i = -60, 60
+        x = ex + 0.1d0*i
+        eta = wave_eta(x, ts)
+        h = d + eta
+        q = 0d0
+        Do nt = 0, 400
+           Call wave_vel(x, h*nt/400d0, ts, u, v)
+           q = q + Merge(0.5d0, 1d0, nt == 0 .Or. nt == 400)*u*h/400d0
+        End Do
+        errmax = Max(errmax, Abs(q - sw_c*eta))
+        etax = (wave_eta(x + 1d-6, ts) - wave_eta(x - 1d-6, ts))/2d-6
+        Call wave_vel(x, h, ts, u, v)
+        res_k = Max(res_k, Abs(v - (u - sw_c)*etax))
+        ys = 0.6d0*d
+        Call wave_vel(x + 1d-6, ys, ts, ux, vbed);  Call wave_vel(x - 1d-6, ys, ts, uy, vbed)
+        res_b = (ux - uy)/2d-6
+        Call wave_vel(x, ys + 1d-6, ts, ux, w1);  Call wave_vel(x, ys - 1d-6, ts, ux, w2)
+        bmax = Abs(res_b + (w1 - w2)/2d-6)
+        If ( bmax > 1d-6 ) errmax = 1d9
+     End Do
+     uref = sw_c*wave_height
+     Write(*,'(A,F5.2,A,4ES11.3)') 'solitary H/d=', sw_eps, ': crest-H, c/c_ref-1, |q-c eta|/cH, |kin|/cH =', &
+          wave_eta(ex, ts) - wave_height, sw_c/Sqrt(g*(d + wave_height)) - 1d0, errmax/uref, res_k/uref
+     If ( Abs(wave_eta(ex, ts) - wave_height) > 1d-14 .Or. errmax/uref > 4d0*sw_eps**3 .Or. res_k/uref > 4d0*sw_eps**3 ) Then
+        Write(*,*) 'FAIL solitary wave';  nfail = nfail + 1
+     End If
+  End Do
+
   ! ---- mean current: depth-mean equals current_U for every profile, zero at the bed for the log law
   current_U = 0.3d0;  current_z0 = 1d-3;  current_n = 7d0
   Do i = 1, 3
