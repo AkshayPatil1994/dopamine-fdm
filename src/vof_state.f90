@@ -700,6 +700,8 @@ Contains
 
     !$acc update host(Cv)
     Cvof_io = Cv(1:nxg,1:nyg,1:nzg)
+    ! solid cells hold the in-row continuation read by the reconstruction, not liquid; vof_fill_pad refills them on restart
+    If ( vp_masked ) Cvof_io = Cvof_io*vp_act(1:nxg,1:nyg,1:nzg)
 
   End Subroutine vof_sync_io
 
